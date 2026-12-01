@@ -8,8 +8,8 @@
  section.className='card';
  section.id='allbizAiChat';
  section.style.cssText='border:1px solid #d7ccf6;background:#faf8ff;margin:16px 0;padding:18px;border-radius:16px';
- const h=document.createElement('h3');h.textContent='✨ AllBiz AI Assistent (Business)';
- const info=document.createElement('p');info.textContent='Stel vrije vragen zodra de beveiligde AI-server is ingesteld en jouw Business-abonnement actief is. De gratis hulp blijft beschikbaar.';
+ const h=document.createElement('h3');h.textContent='✨ AllBiz AI Assistent';
+ const info=document.createElement('p');info.textContent='Stel vragen met een actief Starter-, Pro- of Business-abonnement.';
  info.className='muted';
  const badge=document.createElement('p');badge.textContent='🔒 Nog niet actief · er worden geen betaalde AI-aanvragen verstuurd.';
  badge.setAttribute('role','status');badge.id='allbizAiStatus';
@@ -19,7 +19,7 @@
  const label=document.createElement('label');label.htmlFor='allbizAiQuestion';label.textContent='Vraag aan AI';
  const input=document.createElement('textarea');input.id='allbizAiQuestion';input.maxLength=500;input.rows=2;input.placeholder='Bijvoorbeeld: help me mijn eerste website maken';input.required=true;
  const submit=document.createElement('button');submit.type='submit';submit.textContent='✨ Vraag AI';submit.disabled=true;
- const note=document.createElement('p');note.className='muted small';note.textContent='Geen wachtwoorden, bankgegevens of vertrouwelijke klantinformatie invoeren. Live AI is bedoeld als een toekomstige Business-functie, niet als vervanging van menselijke klantenservice.';
+ const note=document.createElement('p');note.className='muted small';note.textContent='Voer geen wachtwoorden, bankgegevens of vertrouwelijke klantinformatie in.';
  const retry=document.createElement('button');
  retry.type='button';retry.className='secondary';retry.textContent='🔄 Controleer AI-status';
  const free=document.createElement('button');
@@ -51,7 +51,7 @@
      const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','apikey':publicKey},body:JSON.stringify({action:'status'}),signal:controller.signal});
      if(!res.ok)throw Error('Status niet bereikbaar');
      const data=await res.json(),available=data.available===true;
-     badge.textContent=available?'✅ AI-server ingesteld. Log in met een actief Business-abonnement om vragen te stellen.':'🔒 Er is nog geen AI-API-sleutel op de server ingesteld. Gebruik de gratis hulp.';
+     badge.textContent=available?'✅ AI-server ingesteld. Log in met een actief Starter-, Pro- of Business-abonnement om vragen te stellen.':'🔒 Er is nog geen AI-API-sleutel op de server ingesteld. Gebruik de gratis hulp.';
      submit.disabled=!available;
    }catch{
      badge.textContent='⚠️ AI-status niet bereikbaar. Gebruik gratis hulp en probeer later opnieuw.';
