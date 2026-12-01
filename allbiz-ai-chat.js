@@ -19,6 +19,10 @@
  const label=document.createElement('label');label.htmlFor='allbizAiQuestion';label.textContent='Vraag aan AI';
  const input=document.createElement('textarea');input.id='allbizAiQuestion';input.maxLength=500;input.rows=2;input.placeholder='Bijvoorbeeld: help me mijn eerste website maken';input.required=true;
  const submit=document.createElement('button');submit.type='submit';submit.textContent='✨ Vraag AI';submit.disabled=true;
+ const draftButton=document.createElement('button');
+ draftButton.type='submit';draftButton.className='secondary';
+ draftButton.textContent='Maak websiteconcept (Business)';
+ draftButton.disabled=true;
  const note=document.createElement('p');note.className='muted small';note.textContent='Voer geen wachtwoorden, bankgegevens of vertrouwelijke klantinformatie in.';
  const retry=document.createElement('button');
  retry.type='button';retry.className='secondary';retry.textContent='🔄 Controleer AI-status';
@@ -31,7 +35,7 @@
    if(input.value.trim())field.value=input.value.trim();
    if(field.value.trim())help.requestSubmit();else field.focus();
  });
- form.append(label,input,submit,retry,free);section.append(h,info,badge,messages,form,note);card.append(section);
+ form.append(label,input,submit,draftButton,retry,free);section.append(h,info,badge,messages,form,note);card.append(section);
  const add=(text,user)=>{
    const line=document.createElement('div');line.textContent=text;line.style.cssText='padding:10px 12px;border-radius:12px;justify-self:'+(user?'end':'start')+';background:'+(user?'#5940c7':'#f1edff')+';color:'+(user?'white':'#31254b');
    messages.append(line);while(messages.children.length>16)messages.firstChild.remove();
@@ -43,7 +47,7 @@
  let busy=false;
  const history=[];
  const check=async()=>{
-   retry.disabled=true;submit.disabled=true;
+   retry.disabled=true;submit.disabled=true;draftButton.disabled=true;
    const controller=new AbortController();
    const timeout=setTimeout(()=>controller.abort(),8000);
    badge.textContent='AI-koppeling wordt gecontroleerd…';
@@ -52,7 +56,7 @@
      if(!res.ok)throw Error('Status niet bereikbaar');
      const data=await res.json(),available=data.available===true;
      badge.textContent=available?'✅ AI-server ingesteld. Log in met een actief Starter-, Pro- of Business-abonnement om vragen te stellen.':'🔒 Er is nog geen AI-API-sleutel op de server ingesteld. Gebruik de gratis hulp.';
-     submit.disabled=!available;
+     submit.disabled=!available;draftButton.disabled=!available;
    }catch{
      badge.textContent='⚠️ AI-status niet bereikbaar. Gebruik gratis hulp en probeer later opnieuw.';
    }finally{clearTimeout(timeout);retry.disabled=false;}
@@ -62,6 +66,7 @@
  check();
   form.addEventListener('submit',async e=>{
   e.preventDefault();if(busy||submit.disabled)return;
+  const websiteDraft=e.submitter===draftButton;
   const message=input.value.trim();if(!message)return;
   let session;
   try{
@@ -74,15 +79,39 @@
    session=(await auth?.getSession())?.data?.session;
   }catch{}
   if(!session?.access_token){badge.textContent='Log eerst in bij Mijn account om AI te gebruiken.';return}
-  input.value='';add(message,true);busy=true;submit.disabled=true;badge.textContent='AI verwerkt je vraag...';
+  input.value='';add(message,true);busy=true;submit.disabled=true;draftButton.disabled=true;badge.textContent=websiteDraft?'AI maakt je websiteconcept…':'AI verwerkt je vraag...';
   try{
    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),25000);
-   const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','apikey':publicKey,'Authorization':'Bearer '+session.access_token},body:JSON.stringify({message,history:history.slice(-6)}),signal:controller.signal});
+   const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','apikey':publicKey,'Authorization':'Bearer '+session.access_token},body:JSON.stringify(websiteDraft?{message,action:'website_draft'}:{message,history:history.slice(-6)}),signal:controller.signal});
    clearTimeout(timeout);
    const data=await res.json();
-   if(!res.ok||!data.answer)throw Error(data.error||'AI niet beschikbaar.');
+   if(!res.ok)throw Error(data.error||'AI niet beschikbaar.');
+   if(websiteDraft){
+    const draft=data.draft;
+    if(!draft)throw Error('Geen websiteconcept ontvangen.');
+    add([draft.brand,draft.description,draft.about,draft.services].join('\n\n'),false);
+    badge.textContent='Websiteconcept klaar.';
+    const fields=[['brand','brand'],['description','description'],['siteAbout','about'],['siteServices','services']];
+    if(fields.every(([id])=>document.getElementById(id))){
+     const apply=document.createElement('button');
+     apply.type='button';apply.textContent='Gebruik concept in websitebouwer';
+     apply.addEventListener('click',async()=>{
+      const current=(await window.allbizAuth.getSession()).data.session;
+      if(current?.user?.id!==session.user?.id){badge.textContent='Je account is gewijzigd. Maak opnieuw een concept.';return;}
+      if(!confirm('De vier tekstvelden van je lokale websiteontwerp vervangen door dit concept?'))return;
+      for(const [id,key] of fields)document.getElementById(id).value=draft[key];
+      document.getElementById('brand').dispatchEvent(new Event('input',{bubbles:true}));
+      document.querySelector('nav.nav button[data-tab="site"]')?.click();
+      badge.textContent='Concept toegepast in de websitebouwer.';
+      apply.remove();
+     });
+     messages.append(apply);
+    }
+    return;
+   }
+   if(!data.answer)throw Error('AI niet beschikbaar.');
    add(data.answer,false);history.push({role:'user',content:message},{role:'assistant',content:data.answer});badge.textContent='Antwoord ontvangen.';
   }catch(err){add(err.message||'AI tijdelijk niet beschikbaar.',false);badge.textContent='Je kunt de gratis hulp blijven gebruiken.'}
-  finally{busy=false;submit.disabled=false}
+  finally{busy=false;submit.disabled=false;draftButton.disabled=false}
  });
 })();
