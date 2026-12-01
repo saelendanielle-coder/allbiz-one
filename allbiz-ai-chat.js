@@ -1,7 +1,7 @@
 /* AllBiz One beveiligde AI-chat, aanvullend op de bestaande gratis hulp. */
 (()=>{
  'use strict';
- const panel=document.getElementById('help');
+ const panel=document.getElementById('help')||document.getElementById('allbizStandaloneHelp');
  if(!panel)return;
  const card=panel.querySelector('.card');if(!card)return;
  const section=document.createElement('section');
@@ -25,8 +25,8 @@
  const free=document.createElement('button');
  free.type='button';free.className='secondary';free.textContent='💬 Vraag gratis hulp';
  free.addEventListener('click',()=>{
-   const field=document.getElementById('allbizHelpQuestion');
-   const help=document.getElementById('allbizHelpForm');
+   const field=document.getElementById('allbizHelpQuestion')||document.getElementById('question');
+   const help=document.getElementById('allbizHelpForm')||document.getElementById('ask');
    if(!field||!help)return;
    if(input.value.trim())field.value=input.value.trim();
    if(field.value.trim())help.requestSubmit();else field.focus();
@@ -37,7 +37,7 @@
    messages.append(line);while(messages.children.length>16)messages.firstChild.remove();
    messages.scrollTop=messages.scrollHeight;
  };
- add('De gratis hulp is nu beschikbaar. De externe AI-chat wordt later ingeschakeld zodra de beveiligde sleutel is ingesteld.',false);
+ add('Stel hier een vraag over Albiz One.',false);
  const endpoint='https://woaifabvfqnnunxmhpkc.supabase.co/functions/v1/allbiz-ai-assistant';
  const publicKey='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndvYWlmYWJ2ZnFubnVueG1ocGtjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4Njk3MzMsImV4cCI6MjEwODQ0NTczM30.uDYHF8yKt48Fc6nVrgPpgy_TiizUFM6tAsVRc2dCT10';
  let busy=false;
@@ -63,10 +63,16 @@
   form.addEventListener('submit',async e=>{
   e.preventDefault();if(busy||submit.disabled)return;
   const message=input.value.trim();if(!message)return;
-  const auth=window.allbizAuth;
-  if(!auth){badge.textContent='Log eerst in bij Mijn account om AI te gebruiken.';return}
   let session;
-  try{session=(await auth.getSession()).data.session}catch{}
+  try{
+   let auth=window.allbizAuth;
+   if(!auth&&panel.id==='allbizStandaloneHelp'){
+    const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    auth=createClient(new URL(endpoint).origin,publicKey).auth;
+    window.allbizAuth=auth;
+   }
+   session=(await auth?.getSession())?.data?.session;
+  }catch{}
   if(!session?.access_token){badge.textContent='Log eerst in bij Mijn account om AI te gebruiken.';return}
   input.value='';add(message,true);busy=true;submit.disabled=true;badge.textContent='AI verwerkt je vraag...';
   try{
