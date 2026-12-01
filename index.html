@@ -5600,40 +5600,49 @@ html.allbiz-embedded-mode body #affiliate{display:block!important;visibility:vis
    var actions=document.createElement('div');actions.className='allbiz-affiliate-share-actions';
    var thumb=document.createElement('img');thumb.alt='Productfoto van '+info.name;thumb.loading='lazy';thumb.style.cssText='display:block;max-width:220px;width:100%;height:auto;max-height:220px;object-fit:contain;border-radius:12px;margin:10px 0;';if(info.image&&/^https?:\/\//i.test(info.image)){thumb.src=info.image;thumb.onerror=function(){thumb.hidden=true;};actions.append(thumb);}
    var share=document.createElement('button');share.type='button';share.className='secondary';share.textContent='📣 Foto + affiliate-link delen';
+   var preparedPhoto=null;
+   var preparedImageUrl=null;
    share.addEventListener('click',async function(){
-    var p=productInfo(card);if(!p.url){notify('⚠️ Geen affiliate-link gevonden.');return;}
-    var text=p.name+'\n'+p.url;
+    var p=productInfo(card);
+    if(!p.url){notify('⚠️ Geen affiliate-link gevonden.');return;}
+    var text='Bekijk '+p.name+' via mijn affiliate-link:\n'+p.url+'\n(Advertentie / affiliate-link)';
+    if(navigator.share&&navigator.canShare&&/^https?:\/\//i.test(p.image)&&preparedImageUrl!==p.image){
+     preparedPhoto=null;
+     share.disabled=true;
+     try{
+      var controller=new AbortController();
+      var timeout=setTimeout(function(){controller.abort();},4500);
+      var response;
+      try{response=await fetch(p.image,{mode:'cors',signal:controller.signal});}finally{clearTimeout(timeout);}
+      if(response.ok){
+       var blob=await response.blob();
+       var mime=blob.type.toLowerCase();
+       if(/^image\/(jpeg|png|webp)$/.test(mime)&&blob.size>0&&blob.size<10000000){
+        var ext=mime==='image/png'?'png':mime==='image/webp'?'webp':'jpg';
+        var file=new File([blob],'affiliate-product.'+ext,{type:mime});
+        if(navigator.canShare({files:[file]}))preparedPhoto=file;
+       }
+      }
+     }catch(error){preparedPhoto=null;}
+     finally{share.disabled=false;}
+     preparedImageUrl=p.image;
+     share.textContent=preparedPhoto?'📣 Deel foto + affiliate-link':'📣 Deel affiliate-link';
+     notify(preparedPhoto?'Foto klaar. Tik opnieuw om foto en link te delen.':'De foto kan niet automatisch mee. Tik opnieuw om de link te delen of gebruik Open productfoto.');
+     return;
+    }
     try{
      if(navigator.share){
-      var payload={title:p.name,text:'Bekijk '+p.name+' via mijn affiliate-link:\n'+p.url+'\n(Affiliate-link)'};
-      var photoReady=false;
-      if(p.image&&/^https?:\/\//i.test(p.image)&&navigator.canShare){
-       try{
-        var controller=new AbortController();
-        var timeout=setTimeout(function(){controller.abort();},4500);
-        var response;
-        try{response=await fetch(p.image,{mode:'cors',signal:controller.signal});}finally{clearTimeout(timeout);}
-        if(response.ok){
-         var blob=await response.blob();
-         var mime=blob.type.toLowerCase();
-         if(/^image\/(jpeg|png|webp)$/.test(mime)&&blob.size>0&&blob.size<10000000){
-          var ext=mime==='image/png'?'png':mime==='image/webp'?'webp':'jpg';
-          var file=new File([blob],'affiliate-product.'+ext,{type:mime});
-          if(navigator.canShare({files:[file]})){payload.files=[file];photoReady=true;}
-         }
-        }
-       }catch(e){/* Cross-origin photo hosts may block image downloads. */}
-      }
-      try{
-       await navigator.share(payload);
-       notify(photoReady?'✅ Productfoto en affiliate-link aangeboden om te delen.':'✅ Affiliate-link aangeboden om te delen. De productfoto kon niet automatisch worden meegestuurd; gebruik Open productfoto.');
-      }catch(error){
-       if(error.name!=='AbortError')notify('⚠️ Delen niet gelukt. Probeer Kopieer link of Open productfoto.');
-      }
-     }
-     else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);notify('✅ Productnaam en affiliate-link gekopieerd. Plak ze in je bericht.');}
-     else{window.prompt('Kopieer de tekst en plak die in je bericht:',text);}
-    }catch(e){if(e.name!=='AbortError')notify('Delen is niet gelukt. Gebruik Kopieer link.');}
+      var payload={title:p.name,text:text};
+      if(preparedPhoto&&preparedImageUrl===p.image)payload.files=[preparedPhoto];
+      await navigator.share(payload);
+      notify(payload.files?'✅ Productfoto en affiliate-link aangeboden om te delen.':'✅ Affiliate-link aangeboden om te delen.');
+     }else if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(text);
+      notify('✅ Promotietekst gekopieerd. Gebruik Open productfoto om de foto apart te delen.');
+     }else window.prompt('Kopieer de promotietekst:',text);
+    }catch(error){
+     if(error.name!=='AbortError')notify('⚠️ Delen niet gelukt. Gebruik Kopieer link of Open productfoto.');
+    }
    });
    actions.append(share);
    var copy=document.createElement('button');copy.type='button';copy.className='secondary';copy.textContent='🔗 Kopieer link';
