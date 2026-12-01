@@ -9,15 +9,18 @@ if(p.get('provider')==='mollie'){
  const token=incomingToken||(function(){try{return sessionStorage.getItem(storageKey)||''}catch{return ''}})();
  if(!/^[a-f0-9-]{36}$/i.test(order)||!/^[A-Za-z0-9_-]{43}$/.test(token)){$('status').textContent='Ongeldige bestelreferentie.';return;}
  history.replaceState(null,'',location.pathname+'?order='+encodeURIComponent(order)+'&provider=mollie');
- const refresh=$('refreshDownloads');refresh.hidden=false;let attempts=0;
+ const refresh=$('refreshDownloads');refresh.hidden=false;let attempts=0,retryTimer;
+ const stoppedMessages=new Map([['canceled','geannuleerd'],['cancelled','geannuleerd'],['failed','mislukt'],['expired','verlopen']]);
  const checkMollie=async()=>{
   refresh.disabled=true;
   try{
    const response=await fetch('https://woaifabvfqnnunxmhpkc.supabase.co/functions/v1/allbiz-paid-download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'mollie_buyer',order_id:order,token})});
    const data=await response.json();
    if(response.status===202){
+    const stopped=stoppedMessages.get(data.status);
+    if(stopped){$('status').textContent='Deze betaling is '+stopped+'. Er is geen download beschikbaar.';return;}
     $('status').textContent='Mollie verwerkt je betaling nog. Betaal niet opnieuw.';
-    if(attempts++<8)setTimeout(()=>{void checkMollie()},3500);
+    if(attempts++<8)retryTimer=setTimeout(()=>{void checkMollie()},3500);
     else $('status').textContent='Nog geen bevestiging ontvangen. Gebruik de knop om opnieuw te controleren; betaal niet opnieuw.';
     return;
    }
@@ -33,7 +36,7 @@ if(p.get('provider')==='mollie'){
   }catch(e){$('status').textContent='⚠️ '+(e.message||'Controle mislukt');}
   finally{refresh.disabled=false;}
  };
- refresh.addEventListener('click',()=>{attempts=0;void checkMollie()});
+ refresh.addEventListener('click',()=>{clearTimeout(retryTimer);attempts=0;void checkMollie()});
  await checkMollie();return;
 }
 if(!/^[a-f0-9-]{36}$/i.test(order)||!/^cs_live_[A-Za-z0-9]+$/.test(session)){$('status').textContent='Ongeldige bestelreferentie.';return;}
