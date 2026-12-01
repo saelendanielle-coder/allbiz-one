@@ -1409,8 +1409,9 @@ document.getElementById('allbizOwnerMollieOneEuro').addEventListener('click',asy
        const price=inputs.price.value.trim()===''?null:Number(inputs.price.value);
        const changes={name:inputs.name.value.trim().slice(0,150),network:inputs.network.value.trim().slice(0,100),link:u.href,description:inputs.description.value.trim().slice(0,1000),image:photo,price,rate};
        save.disabled=true;
-       const {error}=await client.from('allbiz_affiliate_products').update(changes).eq('id',p.id).eq('owner_id',auth.user.id);
-       if(error)throw Error('Online opslaan mislukt: '+error.message);
+       const response=await client.from('allbiz_affiliate_products').update(changes).eq('id',p.id).eq('owner_id',auth.user.id).select('id');
+       if(response.error)throw Error('Online opslaan mislukt: '+response.error.message);
+       if(response.data?.length!==1||response.data[0].id!==p.id)throw Error('Online opslaan niet bevestigd. Open je bewaarde producten opnieuw en probeer het nog eens.');
        const updated=JSON.parse(localStorage.getItem('business-studio-affiliate-v1')||'[]').map(x=>x.id===p.id?{...x,...changes}:x);
        localStorage.setItem('business-studio-affiliate-v1',JSON.stringify(updated));
        Object.assign(p,changes);title.textContent=p.name;link.href=p.link;link.textContent='Bekijk bij '+(p.network||'de winkel');form.remove();
