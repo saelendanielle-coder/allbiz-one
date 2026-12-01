@@ -4047,7 +4047,7 @@ try {
       cancelControls.hidden = true;
       cancelButton.dataset.subscriptionId = '';
       window.allbizApplyAccess?.('live',null);
-      document.querySelectorAll('#plans button.subscription-pay-link').forEach(a=>{a.hidden=!currentCheckoutUser;});
+      document.querySelectorAll('#plans button.subscription-pay-link').forEach(a=>{a.hidden=true;});
       showSubscriptionMessage('Je abonnementsstatus kan momenteel niet worden opgehaald. Probeer opnieuw; betaal niet om dit op te lossen.');
       console.error('AllBiz One subscription lookup:', error);
       return null;
