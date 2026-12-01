@@ -46,6 +46,34 @@
  const publicKey='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndvYWlmYWJ2ZnFubnVueG1ocGtjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4Njk3MzMsImV4cCI6MjEwODQ0NTczM30.uDYHF8yKt48Fc6nVrgPpgy_TiizUFM6tAsVRc2dCT10';
  let busy=false;
  const history=[];
+ const draftKey='allbiz-pending-website-draft';
+ const fields=[['brand','brand'],['description','description'],['siteAbout','about'],['siteServices','services']];
+ function offerDraft(container,draft,ownerId){
+  if(!ownerId||!fields.every(([id,key])=>document.getElementById(id)&&typeof draft?.[key]==='string'))return;
+  const apply=document.createElement('button');
+  apply.type='button';apply.textContent='Gebruik concept in websitebouwer';
+  apply.addEventListener('click',async()=>{
+   try{
+    const current=(await window.allbizAuth?.getSession())?.data?.session;
+    if(current?.user?.id!==ownerId){apply.textContent='Log in met het account dat dit concept maakte';return;}
+    if(!confirm('De vier tekstvelden van je lokale websiteontwerp vervangen door dit concept?'))return;
+    for(const [id,key] of fields)document.getElementById(id).value=draft[key];
+    document.getElementById('brand').dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('nav.nav button[data-tab="site"]')?.click();
+    try{sessionStorage.removeItem(draftKey)}catch{}
+    apply.disabled=true;apply.textContent='Concept toegepast';
+   }catch{apply.textContent='Toepassen mislukt. Probeer opnieuw.';}
+  });
+  container.append(apply);
+ }
+ const websiteCard=document.querySelector('#site .card');
+ if(websiteCard){
+  try{
+   const pending=JSON.parse(sessionStorage.getItem(draftKey)||'null');
+   if(pending)offerDraft(websiteCard,pending.draft,pending.ownerId);
+  }catch{}
+ }
+
  const check=async()=>{
    retry.disabled=true;submit.disabled=true;draftButton.disabled=true;
    const controller=new AbortController();
@@ -91,21 +119,19 @@
     if(!draft)throw Error('Geen websiteconcept ontvangen.');
     add([draft.brand,draft.description,draft.about,draft.services].join('\n\n'),false);
     badge.textContent='Websiteconcept klaar.';
-    const fields=[['brand','brand'],['description','description'],['siteAbout','about'],['siteServices','services']];
-    if(fields.every(([id])=>document.getElementById(id))){
-     const apply=document.createElement('button');
-     apply.type='button';apply.textContent='Gebruik concept in websitebouwer';
-     apply.addEventListener('click',async()=>{
-      const current=(await window.allbizAuth.getSession()).data.session;
-      if(current?.user?.id!==session.user?.id){badge.textContent='Je account is gewijzigd. Maak opnieuw een concept.';return;}
-      if(!confirm('De vier tekstvelden van je lokale websiteontwerp vervangen door dit concept?'))return;
-      for(const [id,key] of fields)document.getElementById(id).value=draft[key];
-      document.getElementById('brand').dispatchEvent(new Event('input',{bubbles:true}));
-      document.querySelector('nav.nav button[data-tab="site"]')?.click();
-      badge.textContent='Concept toegepast in de websitebouwer.';
-      apply.remove();
+    const ownerId=session.user?.id;
+    if(document.getElementById('site')){
+     offerDraft(messages,draft,ownerId);
+    }else{
+     const open=document.createElement('button');
+     open.type='button';open.textContent='Open concept in websitebouwer';
+     open.addEventListener('click',()=>{
+      try{
+       sessionStorage.setItem(draftKey,JSON.stringify({ownerId,draft}));
+       location.assign('./index.html#site');
+      }catch{badge.textContent='Openen mislukt. Je kunt de concepttekst hierboven kopiëren.';}
      });
-     messages.append(apply);
+     messages.append(open);
     }
     return;
    }
