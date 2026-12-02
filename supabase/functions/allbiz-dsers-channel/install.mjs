@@ -6,14 +6,23 @@ const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" 
 export async function handlePrivateInstallation(request, { sellerId, owner, secret, env }) {
   const url = new URL(request.url);
   const isStart = url.pathname.endsWith("/install");
-  if (request.method !== (isStart ? "POST" : "GET")) return new Response(null, { status: 405, headers });
+  const responseHeaders = { ...headers };
+  if (isStart) {
+    responseHeaders["Access-Control-Allow-Origin"] = "https://saelendanielle-coder.github.io";
+    responseHeaders["Access-Control-Allow-Headers"] = "authorization, apikey";
+    responseHeaders["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: responseHeaders });
+  }
+  if (request.method !== (isStart ? "POST" : "GET")) {
+    return new Response(null, { status: 405, headers: responseHeaders });
+  }
 
   const base = env("SUPABASE_URL");
   const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
   const clientId = env("DSERS_CHANNEL_CLIENT_ID");
   const domain = env("DSERS_PRIVATE_STORE_URL");
   if (!base || !serviceKey || !clientId || !domain || !sellerId || !owner || !secret) {
-    return new Response("Private DSers setup is incomplete.", { status: 503, headers });
+    return new Response("Private DSers setup is incomplete.", { status: 503, headers: responseHeaders });
   }
   const database = (path, options) => fetch(new URL(`/rest/v1/${path}`, base), {
     ...options,
@@ -28,13 +37,13 @@ export async function handlePrivateInstallation(request, { sellerId, owner, secr
   try {
     if (isStart) {
       const session = request.headers.get("Authorization");
-      if (!session?.startsWith("Bearer ")) return new Response(null, { status: 401, headers });
+      if (!session?.startsWith("Bearer ")) return new Response(null, { status: 401, headers: responseHeaders });
       const account = await fetch(new URL("/auth/v1/user", base), {
         headers: { apikey: serviceKey, Authorization: session },
       });
-      if (!account.ok) return new Response(null, { status: 401, headers });
+      if (!account.ok) return new Response(null, { status: 401, headers: responseHeaders });
       const user = await account.json();
-      if (user.id !== owner || !user.email) return new Response(null, { status: 403, headers });
+      if (user.id !== owner || !user.email) return new Response(null, { status: 403, headers: responseHeaders });
 
       const state = crypto.randomUUID();
       const callbackUrl = new URL(`${basePath}/callback`, base).href;
@@ -46,13 +55,13 @@ export async function handlePrivateInstallation(request, { sellerId, owner, secr
         body: JSON.stringify({ state, seller_id: sellerId }),
       });
       if (!saved.ok) throw new Error("Could not save DSers authorization state");
-      return Response.json({ authorizationUrl: authorizationUrl.href }, { headers });
+      return Response.json({ authorizationUrl: authorizationUrl.href }, { headers: responseHeaders });
     }
 
     const state = url.searchParams.get("state");
     if (!/^[\da-f-]{36}$/.test(state ?? "") || !readDsersAuthorizationCallback(url, {
       state, expiresAt: Number.MAX_SAFE_INTEGER,
-    })) return new Response("Invalid DSers confirmation.", { status: 400, headers });
+    })) return new Response("Invalid DSers confirmation.", { status: 400, headers: responseHeaders });
 
     const filters = new URLSearchParams({
       state: `eq.${state}`,
@@ -67,7 +76,7 @@ export async function handlePrivateInstallation(request, { sellerId, owner, secr
     const code = readDsersAuthorizationCallback(url, pending && {
       state: pending.state, expiresAt: Date.parse(pending.expires_at),
     });
-    if (!code) return new Response("DSers confirmation expired or already used.", { status: 400, headers });
+    if (!code) return new Response("DSers confirmation expired or already used.", { status: 400, headers: responseHeaders });
 
     const storeId = await bindDsersStore({
       code, clientId, secret,
@@ -86,6 +95,6 @@ export async function handlePrivateInstallation(request, { sellerId, owner, secr
       status: 303, headers: { ...headers, Location: "https://www.dsers.com/application" },
     });
   } catch {
-    return new Response("DSers could not complete the private store setup.", { status: 502, headers });
+    return new Response("DSers could not complete the private store setup.", { status: 502, headers: responseHeaders });
   }
 }
