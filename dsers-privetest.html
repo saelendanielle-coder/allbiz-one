@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>DSers koppelen · Albiz One</title>
+  <style>
+    body { font: 1rem system-ui; color: #241846; background: #f7f5ff; margin: 0; padding: 2rem 1rem; }
+    main { max-width: 32rem; margin: auto; padding: 1.5rem; border-radius: 1rem; background: white; }
+    button { font: inherit; padding: .8rem 1rem; border: 0; border-radius: .5rem; background: #5637af; color: white; }
+    button:disabled { opacity: .6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>DSers koppelen</h1>
+    <p>Koppel de privétestwinkel van Albiz One aan je DSers-account.</p>
+    <p><a id="login" href="./inloggen.html" target="_blank" rel="noopener">Inloggen bij Albiz One</a></p>
+    <button id="connect" type="button">Privétestwinkel koppelen</button>
+    <p id="status" role="status"></p>
+  </main>
+  <script type="module">
+    import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+    const base = "https://woaifabvfqnnunxmhpkc.supabase.co";
+    const publicKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndvYWlmYWJ2ZnFubnVueG1ocGtjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4Njk3MzMsImV4cCI6MjEwODQ0NTczM30.uDYHF8yKt48Fc6nVrgPpgy_TiizUFM6tAsVRc2dCT10";
+    const client = createClient(base, publicKey);
+    const button = document.getElementById("connect");
+    const status = document.getElementById("status");
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.textContent = "Koppeling starten…";
+      try {
+        const { data: { session } } = await client.auth.getSession();
+        if (!session) throw new Error("Log eerst in bij Albiz One en probeer opnieuw.");
+
+        const response = await fetch(base + "/functions/v1/allbiz-dsers-channel/install", {
+          method: "POST",
+          headers: { apikey: publicKey, Authorization: "Bearer " + session.access_token },
+        });
+        if (response.status === 401) throw new Error("Je sessie is verlopen. Log opnieuw in.");
+        if (response.status === 403) throw new Error("Gebruik het account van de privétestwinkel.");
+        if (!response.ok) throw new Error("De DSers-koppeling kon niet starten.");
+
+        const { authorizationUrl } = await response.json();
+        const destination = new URL(authorizationUrl);
+        if (destination.origin !== "https://www.dsers.com" || destination.pathname !== "/application/auth_check") {
+          throw new Error("De DSers-installatielink is ongeldig.");
+        }
+        location.assign(destination.href);
+      } catch (error) {
+        status.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
