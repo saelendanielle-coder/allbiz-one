@@ -13,8 +13,10 @@ Deno.serve(async (request) => {
       sellerId: testSeller, owner: catalogOwner, secret, env: (key) => Deno.env.get(key),
     });
   }
-  if (!url.pathname.endsWith("/api/2023-07-01/products/async-push")) return respond(404);
-  if (request.method !== "POST") return respond(405);
+  const isStoreStatus = url.pathname.endsWith("/api/2023-07-01/stores/status");
+  const isProductPush = url.pathname.endsWith("/api/2023-07-01/products/async-push");
+  if (!isStoreStatus && !isProductPush) return respond(404);
+  if (request.method !== (isStoreStatus ? "GET" : "POST")) return respond(405);
   if (!testSeller || !catalogOwner || !secret) return respond(503);
 
   const signedSellers = url.searchParams.getAll("sellerId");
@@ -23,6 +25,12 @@ Deno.serve(async (request) => {
   if (signedSellers.length !== 1 || signedSellers[0] !== testSeller || timestamps.length !== 1 ||
       !/^\d{10}$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp) * 1000) > 300_000 ||
       !await verifyDsersRequest(url, secret)) return respond(401);
+
+  const base = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!base || !serviceKey) return respond(503);
+
+  if (isStoreStatus) return readStoreStatus(base, serviceKey);
 
   const reader = request.body?.getReader();
   if (!reader) return respond(400);
@@ -63,10 +71,6 @@ Deno.serve(async (request) => {
 
   const priceCents = Math.round(Number(price) * 100);
   if (priceCents < 1) return respond(400);
-  const base = Deno.env.get("SUPABASE_URL");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!base || !serviceKey) return respond(503);
-
   const id = await draftId(testSeller, eventId);
   try {
     const saved = await fetch(`${base}/rest/v1/allbiz_catalog_products?on_conflict=id`, {
@@ -93,6 +97,26 @@ Deno.serve(async (request) => {
     return respond(503);
   }
 });
+
+async function readStoreStatus(base, serviceKey) {
+  const url = new URL("/rest/v1/allbiz_dsers_private_bindings", base);
+  url.searchParams.set("seller_id", `eq.${testSeller}`);
+  url.searchParams.set("select", "seller_id");
+  url.searchParams.set("limit", "1");
+  try {
+    const response = await fetch(url, {
+      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+    });
+    if (!response.ok) return respond(503);
+    const bindings = await response.json();
+    if (!Array.isArray(bindings)) return respond(503);
+    return Response.json({
+      status: bindings.length ? "STORE_STATUS_AVAILABLE" : "STORE_STATUS_UNBIND",
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return respond(503);
+  }
+}
 
 async function draftId(seller, eventId) {
   const input = new TextEncoder().encode(JSON.stringify(["dsers-private-product", seller, eventId]));
