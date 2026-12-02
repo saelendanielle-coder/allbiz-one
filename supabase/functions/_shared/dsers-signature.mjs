@@ -27,7 +27,24 @@ export async function verifyDsersRequest(url, secret) {
   }
 
   if (!signature || !/^[0-9a-f]{64}$/.test(signature)) return false;
-  const canonicalQuery = [...parameters.keys()].sort(compareUtf8)
+
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
+  );
+  const signatureBytes = Uint8Array.from(signature.match(/../g), (hex) => Number.parseInt(hex, 16));
+  return crypto.subtle.verify("HMAC", key, signatureBytes, encoder.encode(canonicalize(parameters)));
+}
+
+export async function signDsersQuery(parameters, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(canonicalize(parameters)));
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function canonicalize(parameters) {
+  return [...parameters.keys()].sort(compareUtf8)
     .filter((name) => {
       const value = parameters.get(name);
       return value !== "" && value !== "null";
@@ -35,11 +52,6 @@ export async function verifyDsersRequest(url, secret) {
     .map((name) => `${encodeQuery(name)}=${encodeQuery(parameters.get(name))}`)
     .join("&");
 
-  const key = await crypto.subtle.importKey(
-    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
-  );
-  const signatureBytes = Uint8Array.from(signature.match(/../g), (hex) => Number.parseInt(hex, 16));
-  return crypto.subtle.verify("HMAC", key, signatureBytes, encoder.encode(canonicalQuery));
 }
 
 function decodeQuery(value) {

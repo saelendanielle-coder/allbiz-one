@@ -1,3 +1,4 @@
+import { handlePrivateInstallation } from "./install.mjs";
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
 
 const respond = (status) => new Response(null, { status });
@@ -7,6 +8,11 @@ const secret = Deno.env.get("DSERS_CHANNEL_CLIENT_SECRET");
 
 Deno.serve(async (request) => {
   const url = new URL(request.url);
+  if (url.pathname.endsWith("/install") || url.pathname.endsWith("/callback")) {
+    return handlePrivateInstallation(request, {
+      sellerId: testSeller, owner: catalogOwner, secret, env: (key) => Deno.env.get(key),
+    });
+  }
   if (!url.pathname.endsWith("/api/2023-07-01/products/async-push")) return respond(404);
   if (request.method !== "POST") return respond(405);
   if (!testSeller || !catalogOwner || !secret) return respond(503);
