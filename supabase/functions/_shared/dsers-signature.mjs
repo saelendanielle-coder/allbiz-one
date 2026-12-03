@@ -35,11 +35,23 @@ export async function verifyDsersRequest(url, secret) {
   return crypto.subtle.verify("HMAC", key, signatureBytes, encoder.encode(canonicalize(parameters)));
 }
 
-export async function signDsersQuery(parameters, secret) {
+export async function signDsersAuthorizationQuery(parameters, secret) {
+  // The installation endpoint signs raw values, with only the callback escaped.
+  const input = [...parameters.keys()].sort(compareUtf8)
+    .map((name) => {
+      const value = parameters.get(name);
+      return `${name}=${name === "redirect_url" ? encodeQuery(value) : value}`;
+    })
+    .join("&");
+
+  return signDsersInput(input, secret);
+}
+
+async function signDsersInput(input, secret) {
   const key = await crypto.subtle.importKey(
     "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
   );
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(canonicalize(parameters)));
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(input));
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 

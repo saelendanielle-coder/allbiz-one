@@ -1,4 +1,4 @@
-import { signDsersQuery } from "../_shared/dsers-signature.mjs";
+import { signDsersAuthorizationQuery } from "../_shared/dsers-signature.mjs";
 
 export async function createDsersAuthorizationUrl({ sellerId, clientId, email, callbackUrl, state, secret, now = Date.now() }) {
   const callback = new URL(callbackUrl);
@@ -16,7 +16,7 @@ export async function createDsersAuthorizationUrl({ sellerId, clientId, email, c
   url.searchParams.set("redirect_url", callback.href);
   url.searchParams.set("state", state);
   url.searchParams.set("timestamp", String(Math.floor(now / 1000)));
-  const signature = await signDsersQuery(url.searchParams, secret);
+  const signature = await signDsersAuthorizationQuery(url.searchParams, secret);
   url.searchParams.set("sign", signature);
   return url;
 }
