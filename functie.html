@@ -38,6 +38,6 @@ document.getElementById('intro').textContent=item.intro;
 document.getElementById('note').textContent=item.note;
 document.getElementById('features').replaceChildren(...item.features.map(function(value){var li=document.createElement('li');li.textContent=value;return li;}));
 document.getElementById('open').href=id==='trading'?'./trading-demo.html':'./index.html?embedded='+encodeURIComponent(item.panel)+'&versie=20261122';
-if(id==='trading'){const a=document.createElement('a');a.className='secondary';a.href='./tastytrade-connect.html?v=4';a.textContent='Tastytrade sandbox · koersproef (eigenaar)';document.getElementById('open').after(a);document.getElementById('open').textContent='Open tradingdemonstratie';}
+if(id==='trading'){const a=document.createElement('a');a.className='secondary';a.href='./tastytrade-connect.html?v=4';a.textContent='Tastytrade sandbox · koersproef (eigenaar)';document.getElementById('open').after(a);const live=document.createElement('a');live.className='secondary';live.href='./tastytrade-connect.html?v=20261208';live.textContent='Controleer Tastytrade-productieverbinding (alleen lezen)';document.getElementById('open').after(live);document.getElementById('open').textContent='Open tradingdemonstratie';}
 })();
 </script></body></html>
