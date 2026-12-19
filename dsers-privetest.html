@@ -38,6 +38,11 @@
       <button id="refresh" type="button" class="secondary">Controleer status</button>
       <button id="close" type="button" class="secondary" hidden>Sluit test</button>
     </div>
+    <section id="trial" hidden>
+      <h2 style="margin-top:1.5rem">Proefbestelling</h2>
+      <p id="trialStatus" role="status"></p>
+      <button id="order" type="button" hidden>Maak onbetaalde proefbestelling</button>
+    </section>
     <h2 style="margin-top:1.5rem">Zo werkt het</h2>
     <ol>
       <li>Log in bij Albiz One en kom terug naar deze pagina. Kies <b>Start privétest</b>.</li>
@@ -45,6 +50,10 @@
       <li>Kies <b>Push to Store</b> en alleen <b>Albiz One privétest</b>. Bewaar het als concept. Laat publiceren en automatische prijs- en voorraadupdates uit.</li>
       <li>Stuur het product één keer door. Kom hier terug en kies <b>Controleer status</b>.</li>
     </ol>
+    <section id="connection" hidden>
+      <button type="button" id="checkApp" class="secondary">Test verbinding met DSers</button>
+      <p id="resultApp" role="status"></p>
+    </section>
     <details id="setup">
       <summary>Privétestwinkel koppelen</summary>
       <p>Dit is alleen nodig als je winkel nog niet gekoppeld is.</p>
@@ -69,6 +78,60 @@
     const time = stamp => new Intl.DateTimeFormat("nl-BE", {
       timeZone: "Europe/Brussels", dateStyle: "short", timeStyle: "short"
     }).format(new Date(stamp));
+    const connection = document.getElementById("connection");
+    const checkApp = document.getElementById("checkApp");
+    const resultApp = document.getElementById("resultApp");
+    const trial = document.getElementById("trial");
+    const trialStatus = document.getElementById("trialStatus");
+    const order = document.getElementById("order");
+    let draft = null;
+    let ordering = false;
+    async function ownerRequest(action,method) {
+      const { data: { session } } = await client.auth.getSession();
+      if (!session) throw new Error("Log eerst in bij Albiz One.");
+      const res = await fetch(base + "/functions/v1/allbiz-dsers-channel/private-" + action, {
+        method, cache:"no-store", redirect:"error", signal:AbortSignal.timeout(16000),
+        headers:{apikey:publicKey,Authorization:"Bearer " + session.access_token},
+      });
+      if (!res.ok) throw new Error("Controle mislukt");
+      return res.json();
+    }
+    checkApp.addEventListener("click", async () => {
+      checkApp.disabled=true;
+      resultApp.textContent="DSers wordt gecontroleerd…";
+      try {
+        const r = await ownerRequest("check","POST");
+        resultApp.textContent = r.connected === true
+          ? "DSers heeft de toegang van Albiz One bevestigd. De productimport heeft een aparte status."
+          : "DSers heeft de toegang nog niet bevestigd.";
+      } catch {
+        resultApp.textContent="Geen bevestiging van DSers ontvangen. Controleer je sessie en probeer opnieuw.";
+      } finally { checkApp.disabled=false; }
+    });
+    async function testOrder(create) {
+      if (ordering || (create && !draft)) return;
+      ordering=true;
+      trial.hidden=false;
+      order.hidden=true;
+      trialStatus.textContent="Proefbestelling controleren…";
+      try {
+        const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft) : "order",create?"POST":"GET");
+        draft = r.draft || null;
+        if (!draft) {
+          trialStatus.textContent="Geen verborgen testproduct beschikbaar.";
+        } else if (r.created) {
+          trialStatus.textContent="Proefbestelling " + r.orderNo + " is onbetaald en geblokkeerd voor verzending. " +
+            (r.requested ? "DSers heeft de bestelling opgevraagd op " + time(r.requested) + "." :
+            "Wacht op de volgende synchronisatie van de bestellingen in DSers.");
+        } else {
+          trialStatus.textContent="Test met " + r.title + ". De bestelling blijft onbetaald en wordt niet verzonden.";
+          order.hidden=false;
+        }
+      } catch {
+        trialStatus.textContent="De proefbestelling kon niet worden gecontroleerd. Kies Controleer status.";
+      } finally { ordering=false; }
+    }
+    order.addEventListener("click",()=>testOrder(true));
     let busy = false;
     async function check(method) {
       if (busy) return;
@@ -88,6 +151,9 @@
         const result = await res.json();
         const state = result.state;
         login.hidden = true;
+        connection.hidden = state === "unbound";
+        trial.hidden = state !== "confirmed";
+        if (trial.hidden) draft = null;
         closeTest.hidden = state !== "open";
         start.hidden = state !== "closed" && state !== "confirmed";
         setup.hidden = state !== "unbound";
@@ -101,6 +167,7 @@
         } else if (state === "confirmed") {
           progress.textContent = "DSers heeft de import bevestigd op " + time(result.confirmedAt) + ". Het product werd als verborgen concept opgeslagen.";
           start.textContent = "Start een nieuwe privétest";
+          await testOrder(false);
         } else if (state === "closed") {
           progress.textContent = "Je winkel is gekoppeld. Je kunt één product testen zodra je klaar bent.";
           start.textContent = "Start privétest";
@@ -111,6 +178,8 @@
         closeTest.disabled = closeTest.hidden;
       } catch (e) {
         login.hidden = false;
+        connection.hidden = trial.hidden = true;
+        draft = null;
         start.hidden = closeTest.hidden = true;
         progress.textContent = e instanceof TypeError || e.name === "TimeoutError"
           ? "Geen verbinding. Controleer eerst de status voordat je het product opnieuw verstuurt."
