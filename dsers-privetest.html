@@ -4,21 +4,53 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>DSers koppelen · Albiz One</title>
+  <title>DSers testen · Albiz One</title>
   <style>
     body { font: 1rem system-ui; color: #241846; background: #f7f5ff; margin: 0; padding: 2rem 1rem; }
     main { max-width: 32rem; margin: auto; padding: 1.5rem; border-radius: 1rem; background: white; }
     button { font: inherit; padding: .8rem 1rem; border: 0; border-radius: .5rem; background: #5637af; color: white; }
     button:disabled { opacity: .6; }
+    h1 { font-size: 1.65rem; margin: .4rem 0 1rem; }
+    h2 { font-size: 1rem; margin: .4rem 0; }
+    p, li { line-height: 1.55; }
+    a { color: #482899; text-underline-offset: .15em; }
+    button { cursor: pointer; font-weight: 600; }
+    button:disabled { cursor: default; }
+    .tools {display:flex; gap:.6rem; flex-wrap:wrap; align-items:center;}
+    .secondary { background: #f0edfc; color: #49259b; }
+    .note { background:#f6f5fb; border-radius:.6rem; padding:.9rem; }
+    .brand {color:#6448ad; font-weight:700; font-size:.875rem;}
+    details { border-top: 1px solid #e6e1f3; padding-top: 1rem; margin-top:1.75rem; }
+    summary { cursor:pointer; font-weight:600; }
+    [hidden] {display:none!important;}
+    @media(max-width:480px) { body { padding:.75rem; } main{ padding:1.1rem; } button {width:100%;} }
   </style>
 </head>
 <body>
   <main>
-    <h1>DSers koppelen</h1>
-    <p>Koppel de privétestwinkel van Albiz One aan je DSers-account.</p>
+    <div class="brand">Albiz One · Privétestwinkel</div>
+    <h1>Test je DSers-import</h1>
+    <p>Importeer één product als verborgen concept. Je plaatst geen bestelling en betaalt niets.</p>
     <p><a id="login" href="./inloggen.html" target="_blank" rel="noopener">Inloggen bij Albiz One</a></p>
-    <button id="connect" type="button">Privétestwinkel koppelen</button>
-    <p id="status" role="status"></p>
+    <p id="progress" class="note" role="status">De status wordt opgehaald…</p>
+    <div class="tools">
+      <button id="start" type="button" disabled>Start privétest</button>
+      <button id="refresh" type="button" class="secondary">Controleer status</button>
+      <button id="close" type="button" class="secondary" hidden>Sluit test</button>
+    </div>
+    <h2 style="margin-top:1.5rem">Zo werkt het</h2>
+    <ol>
+      <li>Log in bij Albiz One en kom terug naar deze pagina. Kies <b>Start privétest</b>.</li>
+      <li>Open binnen 15 minuten de <a href="https://www.dsers.com/application/import_list" target="_blank" rel="noopener noreferrer">importlijst in DSers</a>. Kies één product met één variant in euro.</li>
+      <li>Kies <b>Push to Store</b> en alleen <b>Albiz One privétest</b>. Bewaar het als concept. Laat publiceren en automatische prijs- en voorraadupdates uit.</li>
+      <li>Stuur het product één keer door. Kom hier terug en kies <b>Controleer status</b>.</li>
+    </ol>
+    <details id="setup">
+      <summary>Privétestwinkel koppelen</summary>
+      <p>Dit is alleen nodig als je winkel nog niet gekoppeld is.</p>
+      <button id="connect" type="button">Privétestwinkel koppelen</button>
+      <p id="status" role="status"></p>
+    </details>
   </main>
   <script type="module">
     import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
@@ -27,6 +59,72 @@
     const client = createClient(base, publicKey);
     const button = document.getElementById("connect");
     const status = document.getElementById("status");
+
+    const start = document.getElementById("start");
+    const refresh = document.getElementById("refresh");
+    const closeTest = document.getElementById("close");
+    const progress = document.getElementById("progress");
+    const login = document.getElementById("login");
+    const setup = document.getElementById("setup");
+    const time = stamp => new Intl.DateTimeFormat("nl-BE", {
+      timeZone: "Europe/Brussels", dateStyle: "short", timeStyle: "short"
+    }).format(new Date(stamp));
+    let busy = false;
+    async function check(method) {
+      if (busy) return;
+      busy = true;
+      start.disabled = refresh.disabled = closeTest.disabled = true;
+      progress.textContent = "Even controleren…";
+      try {
+        const { data: { session } } = await client.auth.getSession();
+        if (!session) throw new Error("Log eerst in bij Albiz One. Kom daarna terug en kies Controleer status.");
+        const res = await fetch(base + "/functions/v1/allbiz-dsers-channel/private-import", {
+          method, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
+          headers: { apikey: publicKey, Authorization: "Bearer " + session.access_token },
+        });
+        if (res.status === 401) throw new Error("Log opnieuw in bij Albiz One.");
+        if (res.status === 403) throw new Error("Log in als eigenaar van de privétestwinkel.");
+        if (!res.ok) throw new Error("De status is even niet beschikbaar. Kies opnieuw Controleer status.");
+        const result = await res.json();
+        const state = result.state;
+        login.hidden = true;
+        closeTest.hidden = state !== "open";
+        start.hidden = state !== "closed" && state !== "confirmed";
+        setup.hidden = state !== "unbound";
+        if (state === "unbound") {
+          setup.open = true;
+          progress.textContent = "Je winkel is nog niet gekoppeld. Open de koppeling onderaan.";
+        } else if (state === "open") {
+          progress.textContent = "De test staat open tot " + time(result.expiresAt) + " (Belgische tijd). Stuur nu één product vanuit DSers.";
+        } else if (state === "pending") {
+          progress.textContent = "Het concept is opgeslagen. De bevestiging van DSers ontbreekt nog. Stuur het product niet opnieuw.";
+        } else if (state === "confirmed") {
+          progress.textContent = "DSers heeft de import bevestigd op " + time(result.confirmedAt) + ". Het product werd als verborgen concept opgeslagen.";
+          start.textContent = "Start een nieuwe privétest";
+        } else if (state === "closed") {
+          progress.textContent = "Je winkel is gekoppeld. Je kunt één product testen zodra je klaar bent.";
+          start.textContent = "Start privétest";
+        } else {
+          throw new Error("Kies opnieuw Controleer status.");
+        }
+        start.disabled = start.hidden;
+        closeTest.disabled = closeTest.hidden;
+      } catch (e) {
+        login.hidden = false;
+        start.hidden = closeTest.hidden = true;
+        progress.textContent = e instanceof TypeError || e.name === "TimeoutError"
+          ? "Geen verbinding. Controleer eerst de status voordat je het product opnieuw verstuurt."
+          : e.message;
+      } finally {
+        refresh.disabled = false;
+        busy = false;
+      }
+    }
+    start.addEventListener("click", () => check("POST"));
+    refresh.addEventListener("click", () => check("GET"));
+    closeTest.addEventListener("click", () => check("DELETE"));
+    window.addEventListener("focus", () => check("GET"));
+    check("GET");
 
     button.addEventListener("click", async () => {
       button.disabled = true;
