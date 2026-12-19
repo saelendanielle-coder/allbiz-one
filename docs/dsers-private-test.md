@@ -6,7 +6,12 @@ authorize a product push. Never log queries, request bodies, or OAuth data.
 
 1. Check the existing DSers binding and the draft in the DSers import list.
    Use one EUR variant. Disable listing, price updates and stock updates.
-2. As a database operator, open a single slot just before pushing.
+2. On the DSers private test page sign in to Albiz One as the catalog
+   owner and click **Start privétest**. Only this owner may use the window
+   endpoint. A second click reuses the active slot. The status button
+   reads the latest result. Close unused slots with **Sluit test**.
+
+   For a title-restricted test an operator can instead use the SQL below.
    Replace both placeholders with the configured seller and the exact plain-text
    title (trimmed and limited to 160 characters). Use parameter binding for input.
    The database expires the slot after 15 minutes. No client can create slots.

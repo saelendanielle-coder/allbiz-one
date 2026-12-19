@@ -39,3 +39,22 @@ begin
 end $$;
 select count(*) as drafts_created, bool_and(not is_listed) as hidden from public.allbiz_catalog_products where name='Test paperclips rollback';
 rollback;
+begin;
+insert into public.allbiz_dsers_private_bindings (seller_id,dsers_store_id)
+  values ('unit-test-dsers-window', '123456');
+set local role service_role;
+do $$
+declare
+  s text := 'unit-test-dsers-window';
+  r jsonb;
+begin
+  if public.allbiz_dsers_private_window('unknown-test','start')->>'state' is distinct from 'unbound' then raise exception 'unbound'; end if;
+  if public.allbiz_dsers_private_window(s,'status')->>'state' is distinct from 'closed' then raise exception 'initial'; end if;
+  r := public.allbiz_dsers_private_window(s,'start');
+  if r->>'state' is distinct from 'open' or (r->>'expiresAt')::timestamptz <> now()+interval '15 minutes' then raise exception 'not open'; end if;
+  if public.allbiz_dsers_private_window(s,'start') is distinct from r then raise exception 'duplicate'; end if;
+  if (select count(*) from public.allbiz_dsers_private_imports where seller_id=s) <> 1 then raise exception 'slots'; end if;
+  if public.allbiz_dsers_private_window(s,'close')->>'state' is distinct from 'closed' then raise exception 'close'; end if;
+end $$;
+select count(*) as windows, bool_and(expires_at <= clock_timestamp()) as closed from public.allbiz_dsers_private_imports where seller_id='unit-test-dsers-window';
+rollback;

@@ -1,3 +1,4 @@
+import { privateWindow } from "./window.mjs";
 import { handlePrivateInstallation } from "./install.mjs";
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
 import { receivePrivateProduct } from "./product.mjs";
@@ -9,6 +10,12 @@ const secret = Deno.env.get("DSERS_CHANNEL_CLIENT_SECRET");
 
 Deno.serve(async (request) => {
   const url = new URL(request.url);
+  if (url.pathname.endsWith("/private-import")) {
+    return privateWindow(request, {
+      base: Deno.env.get("SUPABASE_URL"), serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
+      owner: catalogOwner, seller: testSeller, ready: Boolean(secret && Deno.env.get("DSERS_CHANNEL_CLIENT_ID")),
+    });
+  }
   if (url.pathname.endsWith("/install") || url.pathname.endsWith("/callback")) {
     return handlePrivateInstallation(request, {
       sellerId: testSeller, owner: catalogOwner, secret, env: (key) => Deno.env.get(key),

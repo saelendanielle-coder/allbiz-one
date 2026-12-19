@@ -135,3 +135,45 @@ test("store status still binds both identifiers, rejects old timestamps and wron
   assert.equal((await handle(new Request(base+"products/async-push"))).status,405);
   assert.equal((await handle(new Request(base+"orders"))).status,404);
 });
+
+const windowUrl = "https://project.invalid/functions/v1/allbiz-dsers-channel/private-import";
+const origin = "https://saelendanielle-coder.github.io";
+const privateRequest = (method, headers = {}) => handle(new Request(windowUrl,{method,headers:{Origin:origin,...headers}}));
+test("only owner can start, close or read an import window", async () => {
+  assert.equal((await privateRequest("OPTIONS")).status,204);
+  assert.equal((await privateRequest("POST",{Origin:"https://another.invalid"})).status,403);
+  assert.equal((await privateRequest("POST")).status,401);
+  assert.equal(calls.length,0);
+  let queries=0;
+  globalThis.fetch=async (target,options) => {
+    assert.equal(target.origin,env.SUPABASE_URL);
+    if(target.pathname==="/auth/v1/user") return Response.json({id:"not-owner"});
+    queries++;
+    return Response.json({});
+  };
+  for (const method of ["GET","POST","DELETE"])
+    assert.equal((await privateRequest(method,{Authorization:"Bearer someone"})).status,403);
+  assert.equal(queries,0);
+});
+test("owner window uses verified owner and server seller for every action", async () => {
+  const ops=[];
+  globalThis.fetch=async (target,options) => {
+    assert.equal(options.redirect,"error");
+    if (target.pathname==="/auth/v1/user") {
+      assert.equal(options.headers.Authorization,"Bearer signedin");
+      return Response.json({id:env.DSERS_PRIVATE_CATALOG_OWNER});
+    }
+    assert.equal(target.pathname,"/rest/v1/rpc/allbiz_dsers_private_window");
+    const a=JSON.parse(options.body);
+    assert.equal(a.p_seller,env.DSERS_PRIVATE_STORE_ID);
+    ops.push(a.p_action);
+    return Response.json({state:"open", event_id:"do-not-expose"});
+  };
+  for (const method of ["GET","POST","DELETE"]) {
+    const res=await privateRequest(method,{Authorization:"Bearer signedin"});
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"),origin);
+    assert.equal(res.headers.get("Cache-Control"),"no-store");
+    assert.deepEqual(await res.json(),{state:"open"});
+  }
+  assert.deepEqual(ops,["status","start","close"]);
+});
