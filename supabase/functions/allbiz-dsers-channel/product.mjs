@@ -66,7 +66,7 @@ async function database(config, path, body, method = "POST") {
 
 // Report only the local draft created for this event. Never use a caller's
 // destination, owner, listing status, price updates or fulfillment settings.
-async function confirmDraft(config, eventId, id, fields) {
+export async function dsersToken(config) {
   const auth = await fetch(origin + "/api/v1/oauth2/token", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -76,16 +76,22 @@ async function confirmDraft(config, eventId, id, fields) {
   if (!auth.ok) throw new Error("token unavailable");
   const token = (await auth.json())?.access_token;
   if (!bounded(token, 16384)) throw new Error("token unavailable");
+  return token;
+}
+
+async function confirmDraft(config, eventId, id, fields) {
+  const token = await dsersToken(config);
+  const product = { productId: id, title: fields.title, description: fields.description,
+        currency: "EUR", status: "Draft", options: [],
+        variants: [{ variantId: id, sku: fields.sku || id, currency: "EUR",
+          price: (fields.cents / 100).toFixed(2), stock: fields.stock, options: [] }],
+      };
   const result = await fetch(origin + "/api/2023-07-01/products/push-back", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(6000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
       sellerId: config.testSeller, eventId, reason: "", errMsg: "",
-      product: { productId: id, title: fields.title, description: fields.description,
-        currency: "EUR", status: "Draft", options: [],
-        variants: [{ variantId: id, sku: fields.sku || id, currency: "EUR",
-          price: (fields.cents / 100).toFixed(2), stock: fields.stock, options: [] }],
-      },
+      product,
     }),
   });
   if (result.status !== 200) {
@@ -100,6 +106,7 @@ async function confirmDraft(config, eventId, id, fields) {
       throw new Error("negative confirmation");
     }
   }
+  return product;
 }
 
 export async function receivePrivateProduct(request, config) {
@@ -146,11 +153,11 @@ export async function receivePrivateProduct(request, config) {
     if (receipt?.state === "conflict") return reply(409);
     if (receipt?.state !== "created" || !/^[0-9a-f-]{36}$/.test(receipt.id)) return reply(503);
     step = "confirm";
-    await confirmDraft(config, eventId, receipt.id, fields);
+    const channelItem = await confirmDraft(config, eventId, receipt.id, fields);
     step = "record";
     const saved = await database(config, "allbiz_dsers_private_imports?draft_id=eq." +
       receipt.id + "&confirmed_at=is.null&select=draft_id", {
-        confirmed_at: new Date().toISOString(),
+        confirmed_at: new Date().toISOString(), channel_item: channelItem,
       }, "PATCH");
     if (saved?.length !== 1 || saved[0].draft_id !== receipt.id) return reply(503);
     console.info("DSers private draft confirmed");

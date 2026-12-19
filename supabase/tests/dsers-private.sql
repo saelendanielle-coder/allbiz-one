@@ -18,6 +18,7 @@ declare
   eid text := gen_random_uuid()::text;
   rec jsonb;
   saved uuid;
+  test_id uuid;
 begin
   rec := public.allbiz_dsers_accept_private_push(sel,'wrong',eid,repeat('a',64),owner_id,testname,'',450,3);
   if rec->>'state' is distinct from 'unbound' then raise exception 'unbound'; end if;
@@ -29,7 +30,26 @@ begin
   if not exists (select from public.allbiz_catalog_products where id=saved and seller_id=owner_id and not is_listed and price_cents=450 and stock=3 and kind='physical') then raise exception 'draft'; end if;
   rec := public.allbiz_dsers_accept_private_push(sel,sel,eid,repeat('a',64),owner_id,testname,'',450,3);
   if rec->>'state' is distinct from 'pending' then raise exception 'in flight'; end if;
-  update public.allbiz_dsers_private_imports set confirmed_at=now() where draft_id=saved;
+  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,saved);
+  if rec->>'state' is distinct from 'unavailable' then raise exception 'unconfirmed'; end if;
+  update public.allbiz_dsers_private_imports set confirmed_at=now(),
+    channel_item=jsonb_build_object('productId',saved,'title',testname,'status','Draft','currency','EUR')
+    where draft_id=saved;
+  rec := public.allbiz_dsers_private_items(sel,'other',owner_id,saved);
+  if rec->>'state' is distinct from 'unbound' then raise exception 'unbound order'; end if;
+  rec := public.allbiz_dsers_private_items(sel,sel,gen_random_uuid(),saved);
+  if rec->>'state' is distinct from 'unavailable' then raise exception 'owner mismatch'; end if;
+  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,saved);
+  test_id := (rec#>>'{items,0,orderId}')::uuid;
+  if test_id is null then raise exception 'missing order'; end if;
+  rec := public.allbiz_dsers_private_items(sel,'123456',owner_id,saved);
+  if (rec#>>'{items,0,orderId}')::uuid is distinct from test_id then raise exception 'duplicate'; end if;
+  update public.allbiz_dsers_private_orders set first_requested_at=now() where order_id=test_id;
+  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,null);
+  if jsonb_array_length(rec->'items') <> 1 or rec#>>'{items,0,requested}' is null then raise exception 'order not served'; end if;
+  update public.allbiz_catalog_products set is_listed=true where id=saved;
+  if public.allbiz_dsers_private_items(sel,sel,owner_id,null)->'items' is distinct from '[]'::jsonb then raise exception 'listing leak'; end if;
+  update public.allbiz_catalog_products set is_listed=false where id=saved;
   rec := public.allbiz_dsers_accept_private_push(sel,sel,eid,repeat('a',64),owner_id,testname,'',450,3);
   if rec->>'state' is distinct from 'done' then raise exception 'replay'; end if;
   rec := public.allbiz_dsers_accept_private_push(sel,sel,eid,repeat('b',64),owner_id,testname,'',450,3);
@@ -37,7 +57,7 @@ begin
   rec := public.allbiz_dsers_accept_private_push(sel,sel,'different-event',repeat('c',64),owner_id,testname,'',450,3);
   if rec->>'state' is distinct from 'closed' then raise exception 'consumed'; end if;
 end $$;
-select count(*) as drafts_created, bool_and(not is_listed) as hidden from public.allbiz_catalog_products where name='Test paperclips rollback';
+select (select count(*) from public.allbiz_dsers_private_orders o join public.allbiz_catalog_products d on d.id=o.draft_id where d.name='Test paperclips rollback') as test_orders, count(*) as drafts_created, bool_and(not is_listed) as hidden from public.allbiz_catalog_products where name='Test paperclips rollback';
 rollback;
 begin;
 insert into public.allbiz_dsers_private_bindings (seller_id,dsers_store_id)

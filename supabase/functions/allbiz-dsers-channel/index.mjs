@@ -1,3 +1,4 @@
+import { channelRead, servePrivateRead } from "./orders.mjs";
 import { privateWindow } from "./window.mjs";
 import { handlePrivateInstallation } from "./install.mjs";
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
@@ -10,10 +11,10 @@ const secret = Deno.env.get("DSERS_CHANNEL_CLIENT_SECRET");
 
 Deno.serve(async (request) => {
   const url = new URL(request.url);
-  if (url.pathname.endsWith("/private-import")) {
+  if (["/private-import","/private-order","/private-check"].some(s => url.pathname.endsWith(s))) {
     return privateWindow(request, {
       base: Deno.env.get("SUPABASE_URL"), serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
-      owner: catalogOwner, seller: testSeller, ready: Boolean(secret && Deno.env.get("DSERS_CHANNEL_CLIENT_ID")),
+      owner: catalogOwner, seller: testSeller, secret, clientId: Deno.env.get("DSERS_CHANNEL_CLIENT_ID"),
     });
   }
   if (url.pathname.endsWith("/install") || url.pathname.endsWith("/callback")) {
@@ -23,15 +24,20 @@ Deno.serve(async (request) => {
   }
   const isStoreStatus = url.pathname.endsWith("/api/2023-07-01/stores/status");
   const isProductPush = url.pathname.endsWith("/api/2023-07-01/products/async-push");
-  if (!isStoreStatus && !isProductPush) return respond(404);
+  const route = channelRead(url.pathname);
+  if (!isStoreStatus && !isProductPush && !route) return respond(404);
   const fail = isStoreStatus ? unavailable : respond;
-  if (request.method !== (isStoreStatus ? "GET" : "POST")) return fail(405, "method not allowed");
+  if (request.method !== (isProductPush ? "POST" : "GET")) return fail(405, "method not allowed");
   if (!testSeller || !catalogOwner || !secret) return fail(503);
 
   const base = Deno.env.get("SUPABASE_URL");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!base || !serviceKey) return fail(503);
 
+  if (route) return servePrivateRead(request, {
+    seller:testSeller, owner:catalogOwner, base, serviceKey, secret,
+    clientId:Deno.env.get("DSERS_CHANNEL_CLIENT_ID"),
+  },route);
   if (isProductPush) {
     return receivePrivateProduct(request, {
       testSeller, catalogOwner, secret, base, serviceKey,

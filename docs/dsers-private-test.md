@@ -50,3 +50,20 @@ same completed event and payload is acknowledged without a new draft or callback
 Run `node --test supabase/tests/dsers-private.test.mjs` for local checks.
 Run `supabase/tests/dsers-private.sql` as a database operator for a rolled-back
 smoke test. The tests do not contact DSers or place an order.
+
+## Read-only order synchronization
+
+Use the owner-only connection check to verify the app credential with DSers.
+The result is a boolean. Tokens are never returned to the page. A successful
+check does not prove that the private store has received a product.
+
+Once DSers has acknowledged a draft, the owner can explicitly create one
+unpaid, on-hold test order for it. No payment, stock deduction, customer
+address, shipping action or supplier purchase is involved. Signed order and
+product queries are restricted to the active binding and confirmed private
+drafts. The isolated test order table is the only order source for this API.
+A store rebind or publication of the draft removes it from query results.
+
+Check the order sync in DSers. A first_requested_at timestamp shows that a
+signed list request included the test order. Confirm that the TEST number is
+visible in DSers before declaring the end-to-end test successful.

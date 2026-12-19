@@ -133,7 +133,7 @@ test("store status still binds both identifiers, rejects old timestamps and wron
   assert.equal((await status("private-test","&timestamp=1000000000")).status,401);
   assert.equal((await status("private-test","&timestamp="+Math.floor(Date.now()/1000))).status,200);
   assert.equal((await handle(new Request(base+"products/async-push"))).status,405);
-  assert.equal((await handle(new Request(base+"orders"))).status,404);
+  assert.equal((await handle(new Request(base+"orders"))).status,401);
 });
 
 const windowUrl = "https://project.invalid/functions/v1/allbiz-dsers-channel/private-import";
@@ -176,4 +176,87 @@ test("owner window uses verified owner and server seller for every action", asyn
     assert.deepEqual(await res.json(),{state:"open"});
   }
   assert.deepEqual(ops,["status","start","close"]);
+});
+
+const sampleId = crypto.randomUUID();
+const row = {item:{productId:draft, title:"paper clips", status:"Draft", variants:[{price:"4.50",variantId:draft}]},
+  created:"2026-12-19T13:00:00Z",orderId:sampleId,requested:null};
+const signedRead = (route,query="sellerId=private-test",client="123")=>handle(
+  new Request(base+route+"?"+query+"&sign="+sign(query),{headers:{"X-Open-App-Id":client}}));
+function fakePrivate(rows=[row]) {
+  globalThis.fetch=async (target,options)=>{
+    const u=new URL(target);
+    calls.push({url:u,options});
+    assert.equal(options.redirect,"error");
+    if (u.pathname==="/api/v1/oauth2/token") {
+      assert.equal(u.origin,"https://open-dsers-seller-api-gw.dsers.com");
+      return Response.json({access_token:"test-only"});
+    }
+    assert.equal(u.origin,env.SUPABASE_URL);
+    if(u.pathname==="/auth/v1/user") return Response.json({id:env.DSERS_PRIVATE_CATALOG_OWNER});
+    if(u.pathname==="/rest/v1/rpc/allbiz_dsers_private_items") {
+      const o=JSON.parse(options.body);
+      if(o.p_incoming!=="private-test") return Response.json({state:"unbound"});
+      assert.equal(o.p_owner,env.DSERS_PRIVATE_CATALOG_OWNER);
+      return Response.json({state:"ok",items:rows});
+    }
+    assert.equal(u.pathname,"/rest/v1/allbiz_dsers_private_orders");
+    assert.equal(options.method,"PATCH");
+    return new Response(null,{status:204});
+  };
+}
+test("signed list and count are empty before a private test is made",async()=>{
+  fakePrivate([]);
+  assert.deepEqual(await (await signedRead("orders")).json(),{data:[],searchAfter:""});
+  assert.deepEqual(await (await signedRead("orders/count/all")).json(),{data:{total:"0"}});
+  assert.equal(calls.length,2);
+});
+test("private order is unpaid, on hold, with no shipping destination",async()=>{
+  fakePrivate();
+  const r=await signedRead("orders","limit=5&sellerId=private-test");
+  const [o]=(await r.json()).data;
+  assert.equal(o.price,"450");
+  assert.equal(o.address.address1,undefined);
+  assert.equal(o.lineItems[0].fulfillableQuantity,0);
+  assert.deepEqual(o.lineItems[0].status,["ORDER_ITEM_STATUS_UNPAID","ORDER_ITEM_STATUS_ON_HOLD"]);
+  assert.match(o.orderNo,/^TEST-/);
+  assert.equal(calls.length,2);
+  assert.equal(JSON.parse(calls[0].options.body).p_create,null);
+  assert.equal(calls[1].url.searchParams.get("order_id"),"in.("+sampleId+")");
+  assert.deepEqual(await (await signedRead("orders/count/all")).json(),{data:{total:"1"}});
+});
+test("private product and currency resolve to the confirmed draft only",async()=>{
+  fakePrivate();
+  assert.deepEqual((await (await signedRead("products/"+draft)).json()).data,row.item);
+  assert.deepEqual((await (await signedRead("products","publishedStatus=PUBLISHED&sellerId=private-test")).json()).data,[]);
+  assert.equal((await signedRead("products/"+crypto.randomUUID())).status,404);
+  assert.deepEqual(await (await signedRead("stores/currency")).json(),{currency:"EUR"});
+  assert.deepEqual(await (await signedRead("products/count/all")).json(),{data:{total:"1"}});
+});
+test("blocked mismatched app, bad signature, unknown seller, duplicate field and out-of-range order",async()=>{
+  fakePrivate();
+  assert.equal((await signedRead("orders","sellerId=private-test","wrong")).status,403);
+  assert.equal((await handle(new Request(base+"orders?sellerId=private-test&sign="+sign("")))).status,401);
+  assert.equal((await signedRead("orders","sellerId=private-test&sellerId=other")).status,401);
+  assert.equal(calls.length,0);
+  assert.equal((await signedRead("orders","sellerId=other")).status,403);
+  assert.equal((await signedRead("orders","sellerId=private-test&updatedAtMin=2000000000")).status,200);
+  assert.equal((await (await signedRead("orders","sellerId=private-test&updatedAtMin=2000000000")).json()).data.length,0);
+  assert.ok(calls.every(c=>c.options.method!=="PATCH"));
+});
+const ownerCall=(route,auth=true)=>handle(new Request(windowUrl.replace("private-import",route),{
+  method:"POST",headers:{Origin:origin,...(auth?{Authorization:"Bearer user"}:{})}}));
+test("only owner can create a test against an explicit private draft",async()=>{
+  fakePrivate();
+  assert.equal((await ownerCall("private-order?draft="+draft,false)).status,401);
+  assert.equal((await ownerCall("private-order")).status,400);
+  const r=await ownerCall("private-order?draft="+draft);
+  assert.equal((await r.json()).draft,draft);
+  assert.equal(JSON.parse(calls.at(-1).options.body).p_create,draft);
+  assert.ok(calls.every(c=>c.url.origin===env.SUPABASE_URL));
+});
+test("owner app check returns a boolean only, never an access token",async()=>{
+  fakePrivate();
+  assert.equal((await ownerCall("private-check",false)).status,401);
+  assert.deepEqual(await (await ownerCall("private-check")).json(),{connected:true});
 });
