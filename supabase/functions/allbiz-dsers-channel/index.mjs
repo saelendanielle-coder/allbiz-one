@@ -1,5 +1,6 @@
 import { handlePrivateInstallation } from "./install.mjs";
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
+import { receivePrivateProduct } from "./product.mjs";
 
 const respond = (status) => new Response(null, { status });
 const testSeller = Deno.env.get("DSERS_PRIVATE_STORE_ID");
@@ -16,113 +17,70 @@ Deno.serve(async (request) => {
   const isStoreStatus = url.pathname.endsWith("/api/2023-07-01/stores/status");
   const isProductPush = url.pathname.endsWith("/api/2023-07-01/products/async-push");
   if (!isStoreStatus && !isProductPush) return respond(404);
-  if (request.method !== (isStoreStatus ? "GET" : "POST")) return respond(405);
-  if (!testSeller || !catalogOwner || !secret) return respond(503);
-
-  const signedSellers = url.searchParams.getAll("sellerId");
-  const timestamps = url.searchParams.getAll("timestamp");
-  const timestamp = timestamps[0] ?? "";
-  if (signedSellers.length !== 1 || signedSellers[0] !== testSeller || timestamps.length !== 1 ||
-      !/^\d{10}$/.test(timestamp) || Math.abs(Date.now() - Number(timestamp) * 1000) > 300_000 ||
-      !await verifyDsersRequest(url, secret)) return respond(401);
+  const fail = isStoreStatus ? unavailable : respond;
+  if (request.method !== (isStoreStatus ? "GET" : "POST")) return fail(405, "method not allowed");
+  if (!testSeller || !catalogOwner || !secret) return fail(503);
 
   const base = Deno.env.get("SUPABASE_URL");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!base || !serviceKey) return respond(503);
+  if (!base || !serviceKey) return fail(503);
 
-  if (isStoreStatus) return readStoreStatus(base, serviceKey);
-
-  const reader = request.body?.getReader();
-  if (!reader) return respond(400);
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let body = "";
-  let bytes = 0;
-  let payload;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 262_144) {
-        await reader.cancel();
-        return respond(413);
-      }
-      body += decoder.decode(value, { stream: true });
-    }
-    payload = JSON.parse(body + decoder.decode());
-  } catch {
-    return respond(400);
-  }
-
-  const product = payload?.product;
-  const eventId = payload?.eventId;
-  if (payload?.sellerId !== testSeller || typeof eventId !== "string" ||
-      !eventId.trim() || eventId.length > 200 ||
-      typeof product?.title !== "string" || !product.title.trim() ||
-      product.currency !== "EUR" || !Array.isArray(product.variants) ||
-      product.variants.length !== 1) return respond(400);
-
-  const variant = product.variants[0];
-  const price = variant?.price;
-  const stock = variant?.stock;
-  if (typeof price !== "string" || !/^\d{1,7}(\.\d{1,2})?$/.test(price) ||
-      !Number.isInteger(stock) || stock < 0 || stock > 2_147_483_647 ||
-      (variant.currency && variant.currency !== "EUR")) return respond(400);
-
-  const priceCents = Math.round(Number(price) * 100);
-  if (priceCents < 1) return respond(400);
-  const id = await draftId(testSeller, eventId);
-  try {
-    const saved = await fetch(`${base}/rest/v1/allbiz_catalog_products?on_conflict=id`, {
-      method: "POST",
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=ignore-duplicates,return=minimal",
-      },
-      body: JSON.stringify({
-        id,
-        seller_id: catalogOwner,
-        name: product.title.trim().slice(0, 200),
-        description: typeof product.description === "string" ? product.description.slice(0, 4000) : "",
-        kind: "physical",
-        price_cents: priceCents,
-        stock,
-        is_listed: false,
-      }),
+  if (isProductPush) {
+    return receivePrivateProduct(request, {
+      testSeller, catalogOwner, secret, base, serviceKey,
+      clientId: Deno.env.get("DSERS_CHANNEL_CLIENT_ID"),
     });
-    return respond(saved.ok ? 200 : 503);
-  } catch {
-    return respond(503);
   }
+
+  // GetStoresStatus signs the seller in the URL. Keep its checks separate
+  // from the sign-only request used for private product imports.
+  const sellers = url.searchParams.getAll("sellerId");
+  if (!sellers[0]?.trim()) return unavailable(400, "sellerId is required");
+  const dates = url.searchParams.getAll("timestamp");
+  const statusOnly = dates.length === 0 &&
+    [...url.searchParams.keys()].every((key) => key === "sellerId" || key === "sign");
+  const fresh = dates.length === 1 && /^\d{10}$/.test(dates[0]) &&
+    Math.abs(Date.now() - Number(dates[0]) * 1000) <= 300_000;
+  if (sellers.length !== 1 || (!statusOnly && !fresh) || !await verifyDsersRequest(url, secret)) {
+    return unavailable(401, "unauthorized");
+  }
+  return readStoreStatus(base, serviceKey, sellers[0]);
 });
 
-async function readStoreStatus(base, serviceKey) {
-  const url = new URL("/rest/v1/allbiz_dsers_private_bindings", base);
-  url.searchParams.set("seller_id", `eq.${testSeller}`);
-  url.searchParams.set("select", "seller_id");
-  url.searchParams.set("limit", "1");
-  try {
-    const response = await fetch(url, {
-      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
-    });
-    if (!response.ok) return respond(503);
-    const bindings = await response.json();
-    if (!Array.isArray(bindings)) return respond(503);
-    return Response.json({
-      status: bindings.length ? "STORE_STATUS_AVAILABLE" : "STORE_STATUS_UNBIND",
-    }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
-    return respond(503);
-  }
+// DSers GetStoresStatus always carries both fields, even for an empty message.
+function storeStatus(status, message, httpStatus = 200) {
+  return Response.json({ status, message }, {
+    status: httpStatus, headers: { "Cache-Control": "no-store" },
+  });
 }
 
-async function draftId(seller, eventId) {
-  const input = new TextEncoder().encode(JSON.stringify(["dsers-private-product", seller, eventId]));
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
-  hash[6] = (hash[6] & 0x0f) | 0x80;
-  hash[8] = (hash[8] & 0x3f) | 0x80;
-  const hex = Array.from(hash.slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+function unavailable(httpStatus, message = "store is unavailable") {
+  return storeStatus("STORE_STATUS_UNAVAILABLE", message, httpStatus);
+}
+
+async function readStoreStatus(base, serviceKey, incomingSeller) {
+  try {
+    const url = new URL("/rest/v1/allbiz_dsers_private_bindings", base);
+    url.searchParams.set("seller_id", `eq.${testSeller}`);
+    url.searchParams.set("select", "seller_id,dsers_store_id");
+    url.searchParams.set("limit", "1");
+    const response = await fetch(url, {
+      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    });
+    if (!response.ok) return unavailable(503);
+    const bindings = await response.json();
+    if (!Array.isArray(bindings)) return unavailable(503);
+    if (incomingSeller !== testSeller && bindings[0]?.dsers_store_id !== incomingSeller) {
+      return unavailable(401, "unauthorized");
+    }
+    if (!bindings.length) return storeStatus("STORE_STATUS_UNBIND", "store is unbound");
+    const binding = bindings[0];
+    if (binding?.seller_id !== testSeller || typeof binding.dsers_store_id !== "string" ||
+        !binding.dsers_store_id.trim()) return unavailable(503);
+    return storeStatus("STORE_STATUS_AVAILABLE", "");
+  } catch {
+    return unavailable(503);
+  }
 }

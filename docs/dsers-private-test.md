@@ -1,0 +1,47 @@
+# DSers private draft test
+
+The channel accepts one private draft per short-lived authorization. A DSers
+product push signs only the query. A store status signature must never
+authorize a product push. Never log queries, request bodies, or OAuth data.
+
+1. Check the existing DSers binding and the draft in the DSers import list.
+   Use one EUR variant. Disable listing, price updates and stock updates.
+2. As a database operator, open a single slot just before pushing.
+   Replace both placeholders with the configured seller and the exact plain-text
+   title (trimmed and limited to 160 characters). Use parameter binding for input.
+   The database expires the slot after 15 minutes. No client can create slots.
+
+```sql
+insert into public.allbiz_dsers_private_imports
+    (seller_id, dsers_store_id, bound_at, expected_title)
+select seller_id, dsers_store_id, bound_at, '<expected title>'
+from public.allbiz_dsers_private_bindings b
+where seller_id = '<configured seller>'
+  and not exists (
+    select 1 from public.allbiz_dsers_private_imports i
+    where i.seller_id = b.seller_id and i.bound_at = b.bound_at
+      and (i.received_at is not null or i.expires_at > now())
+      and i.confirmed_at is null
+  )
+returning draft_id, expires_at;
+```
+
+3. Push once to the private test store. Expect HTTP 200 after the hidden draft,
+   the DSers push-back response, and the receipt are all confirmed. Check
+   My Products in DSers and verify the corresponding database row.
+
+```sql
+select i.received_at, i.confirmed_at, p.name, p.price_cents, p.stock, p.is_listed
+from public.allbiz_dsers_private_imports i
+left join public.allbiz_catalog_products p on p.id = i.draft_id
+order by i.opened_at desc limit 1;
+```
+
+An unconfirmed receipt with a draft means delivery is uncertain. Check the
+DSers event and the draft before any retry. A new push gets a new event ID.
+Do not mark an event complete without provider confirmation. A repeat of the
+same completed event and payload is acknowledged without a new draft or callback.
+
+Run `node --test supabase/tests/dsers-private.test.mjs` for local checks.
+Run `supabase/tests/dsers-private.sql` as a database operator for a rolled-back
+smoke test. The tests do not contact DSers or place an order.
