@@ -43,6 +43,8 @@
       <h2 style="margin-top:1.5rem">Proefbestelling</h2>
       <p id="trialStatus" role="status"></p>
       <button id="order" type="button" hidden>Maak onbetaalde proefbestelling</button>
+      <button id="syncProduct" type="button" class="secondary" hidden>Productgegevens bijwerken in DSers</button>
+      <p id="syncResult" role="status"></p>
     </section>
     <h2 style="margin-top:1.5rem">Zo werkt het</h2>
     <ol>
@@ -86,6 +88,19 @@
     const trial = document.getElementById("trial");
     const trialStatus = document.getElementById("trialStatus");
     const order = document.getElementById("order");
+    const syncProduct = document.getElementById("syncProduct");
+    const syncResult = document.getElementById("syncResult");
+    syncProduct.addEventListener("click", async () => {
+      if (!draft || busy || ordering || syncProduct.disabled) return;
+      syncProduct.disabled = true;
+      syncResult.textContent = "Het verborgen concept wordt bijgewerkt…";
+      try {
+        const r = await ownerRequest("sync-product?draft=" + encodeURIComponent(draft),"POST");
+        syncResult.textContent = r.updated ? "DSers heeft de productgegevens bijgewerkt." : "Geen bevestiging van DSers ontvangen.";
+      } catch {
+        syncResult.textContent = "De update is niet bevestigd. Controleer het product in DSers.";
+      } finally { syncProduct.disabled = false; }
+    });
     let draft = null;
     let ordering = false;
     async function ownerRequest(action,method) {
@@ -114,19 +129,21 @@
       if (ordering || (create && !draft)) return;
       ordering=true;
       trial.hidden=false;
+      syncProduct.hidden=true;
       order.hidden=true;
       trialStatus.textContent="Proefbestelling controleren…";
       try {
         const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft) : "order",create?"POST":"GET");
         draft = r.draft || null;
+        syncProduct.hidden=!draft;
         if (!draft) {
           trialStatus.textContent="Geen verborgen testproduct beschikbaar.";
         } else if (r.created) {
           trialStatus.textContent="Proefbestelling " + r.orderNo + " is onbetaald en geblokkeerd voor verzending. " +
             (r.requested ? "DSers heeft de bestelling opgevraagd op " + time(r.requested) + "." :
-            "Wacht op de volgende synchronisatie van de bestellingen in DSers.");
+            "Open in DSers de Order Settings. Kies bij Synchronize store orders je privétestwinkel en klik op de ronde pijlen. Controleer daarna hier de status.");
         } else {
-          trialStatus.textContent="Test met " + r.title + ". De bestelling blijft onbetaald en wordt niet verzonden.";
+          trialStatus.textContent="Test met " + r.title.replace(/[.]+$/,"") + ". De bestelling blijft onbetaald en wordt niet verzonden.";
           order.hidden=false;
         }
       } catch {
@@ -156,7 +173,7 @@
         login.hidden = true;
         connection.hidden = state === "unbound";
         trial.hidden = state !== "confirmed";
-        if (trial.hidden) draft = null;
+        if (trial.hidden) { draft = null; syncResult.textContent = ""; }
         closeTest.hidden = state !== "open";
         start.hidden = state !== "closed" && state !== "confirmed";
         setup.hidden = state !== "unbound";
