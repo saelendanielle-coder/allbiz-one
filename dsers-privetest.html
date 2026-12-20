@@ -36,6 +36,7 @@
     <div class="tools">
       <button id="start" type="button" disabled>Start privétest</button>
       <button id="refresh" type="button" class="secondary">Controleer status</button>
+      <button id="retry" type="button" hidden>Bevestiging opnieuw sturen</button>
       <button id="close" type="button" class="secondary" hidden>Sluit test</button>
     </div>
     <section id="trial" hidden>
@@ -71,6 +72,7 @@
 
     const start = document.getElementById("start");
     const refresh = document.getElementById("refresh");
+    const retry = document.getElementById("retry");
     const closeTest = document.getElementById("close");
     const progress = document.getElementById("progress");
     const login = document.getElementById("login");
@@ -136,6 +138,7 @@
     async function check(method) {
       if (busy) return;
       busy = true;
+      retry.hidden = true;
       start.disabled = refresh.disabled = closeTest.disabled = true;
       progress.textContent = "Even controleren…";
       try {
@@ -163,7 +166,8 @@
         } else if (state === "open") {
           progress.textContent = "De test staat open tot " + time(result.expiresAt) + " (Belgische tijd). Stuur nu één product vanuit DSers.";
         } else if (state === "pending") {
-          progress.textContent = "Het concept is opgeslagen. De bevestiging van DSers ontbreekt nog. Stuur het product niet opnieuw.";
+          retry.hidden = false;
+          progress.textContent = "Het concept is opgeslagen. DSers heeft het nog niet bevestigd. Na 30 seconden kun je de bevestiging opnieuw sturen. Importeer het product niet nog eens.";
         } else if (state === "confirmed") {
           progress.textContent = "DSers heeft de import bevestigd op " + time(result.confirmedAt) + ". Het product werd als verborgen concept opgeslagen.";
           start.textContent = "Start een nieuwe privétest";
@@ -189,6 +193,21 @@
         busy = false;
       }
     }
+    retry.addEventListener("click",async () => {
+      if (busy) return;
+      busy = true;
+      retry.disabled = refresh.disabled = true;
+      progress.textContent = "De bevestiging van het bestaande concept wordt verstuurd…";
+      let done = false;
+      try {
+        done = (await ownerRequest("retry","POST")).confirmed === true;
+      } catch {
+        progress.textContent = "Nog geen bevestiging ontvangen. Controleer eerst de status. Je concept blijft verborgen.";
+      } finally {
+        busy = retry.disabled = refresh.disabled = false;
+      }
+      if (done) await check("GET");
+    });
     start.addEventListener("click", () => check("POST"));
     refresh.addEventListener("click", () => check("GET"));
     closeTest.addEventListener("click", () => check("DELETE"));
