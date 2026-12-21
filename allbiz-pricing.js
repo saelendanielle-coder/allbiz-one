@@ -130,6 +130,11 @@
       controls.ship.value=decimal(ship);
       render(true);
     }
+    // The total check has its own live message. Avoid showing a second,
+    // contradictory profit estimate until the supplier costs match.
+    function setCostMismatch(active) {
+      summary.hidden=active;
+    }
     price.addEventListener('input',()=>{
       if(!container.hidden) {
         const n=parse(price.value);
@@ -138,7 +143,7 @@
       }
     });
     render(false);
-    return {load,inputs,enable,read,setSupplierCosts,valid:()=>meets(parse(price.value),read())};
+    return {load,inputs,enable,read,setSupplierCosts,setCostMismatch,valid:()=>meets(parse(price.value),read())};
   }
   const api=Object.freeze({parse,decimal,eur,breakdown,meets,quote,mount});
   if (typeof module!=='undefined' && module.exports) module.exports=api;

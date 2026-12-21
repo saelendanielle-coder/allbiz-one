@@ -27,7 +27,8 @@ async function catalog(hash='#prijzen',examples=[rows.low,rows.high]){
   const made=[];
   const root={location:{hash},CustomEvent,Option:Field,document:{createElement(){const node=new Field();made.push(node);return node}}};
   root.window=root;
-  el['catalog-costs'].querySelector=()=>new Field();
+  const summary=new Field();
+  el['catalog-costs'].querySelector=s=>s==='.ab-summary'?summary:new Field();
   runInNewContext(source('allbiz-pricing.js'),root);
   runInNewContext(source('allbiz-price-catalog.js'),root);
   const state={writes:[]};
@@ -40,7 +41,7 @@ async function catalog(hash='#prijzen',examples=[rows.low,rows.high]){
   const load=root.openAlbizPrices(async()=>({client:{from:()=>query},user:{id:'test'}}),{querySelector:s=>el[s.slice(1)]});
   await load();
   const fill=(k,v)=>made.find(n=>n.id==='catalog-'+k).enter(v);
-  return {el,fill,state};
+  return {el,fill,state,summary};
 }
 test('missing link never substitutes another product',async()=>{
   const {el}=await catalog('#prijzen/missing',[rows.high]);
@@ -84,7 +85,7 @@ test('higher price survives cheaper shipping, increased costs restore the floor'
 });
 const observed={variant_label:'300pcs',country_code:'BE',shipping_method:'Premium',captured_at:'2026-12-21T11:00:00Z',buy_cents:350,ship_cents:186};
 test('a Belgian supplier observation is a comparison, never a second shipping charge',async()=>{
-  const {el,fill,state}=await catalog('#prijzen/low',[{...rows.low,supplier:observed}]);
+  const {el,fill,state,summary}=await catalog('#prijzen/low',[{...rows.low,supplier:observed}]);
   assert.match(el['supplier-title'].textContent,/300pcs · België/);
   assert.match(el['supplier-detail'].textContent,/Premium/);
   assert.match(el['supplier-reference'].textContent,/3,50.*1,86.*5,36/);
@@ -95,10 +96,14 @@ test('a Belgian supplier observation is a comparison, never a second shipping ch
   assert.equal(el['price-save'].disabled,false);
   el['supplier-total'].enter('6,00');
   assert.equal(el['price-save'].disabled,true);
+  assert.equal(summary.hidden,true);
+  assert.equal(el['price-comparison'].hidden,true);
   assert.match(el['supplier-check'].textContent,/0,64 hoger.*11,00/);
   await el['price-save'].onclick();
   assert.equal(state.writes.length,0);
   el['supplier-split'].onclick();
+  assert.equal(summary.hidden,false);
+  assert.equal(el['price-comparison'].hidden,false);
   assert.equal(el['price-sale'].value,'11.00');
   assert.equal(el['price-save'].disabled,false);
   await el['price-save'].onclick();

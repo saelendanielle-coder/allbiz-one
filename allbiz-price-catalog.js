@@ -117,8 +117,10 @@ window.openAlbizPrices = function (account, section) {
     return warn(before+' Controleer de inkoop.'+(estimate?' Met dit totaal is je minimumprijs '+ui.eur(estimate.price)+'.':''));
   }
   function update() {
-    compare();
     const aligned=checkSupplier();
+    form.setCostMismatch(!aligned);
+    if(aligned)compare();
+    else comparison.hidden=true;
     save.disabled=saving||!current||!form.valid()||!aligned;
     message.textContent='';
   }
