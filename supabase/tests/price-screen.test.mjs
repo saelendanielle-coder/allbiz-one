@@ -161,23 +161,91 @@ test('no valid cost means no price suggestion and switching products clears the 
   assert.equal(el['supplier-card'].hidden,true);
   assert.equal(el['price-save'].disabled,false);
 });
-async function dsers(row) {
+async function dsers(row, earlier=[], syncResponse=null) {
   const page=source('dsers-privetest.html');
   const js=page.split('<script type="module">')[1].split('</script>')[0].replace(/^\s*import .+?;/,'');
   const el=controls(page);
   const calls=[];
-  const ctx={document:{getElementById:id=>el[id]},window:new Field(),AbortSignal,URL,
-    createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'test'}}})}}),
+  const filters=[];
+  const query={
+    select(s){assert.match(s,/allbiz_dsers_costs!inner/);return this},
+    eq(k,v){filters.push([k,v]);return this},neq(k,v){filters.push(['not '+k,v]);return this},
+    order(){return this},limit(){return {data:earlier}}
+  };
+  const ctx={document:{getElementById:id=>el[id],createElement:()=>new Field()},window:new Field(),AbortSignal,URL,
+    createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'test',user:{id:'owner'}}}})},
+      from:name=>{assert.equal(name,'allbiz_catalog_products');return query}}),
     fetch:async(url,params)=>{
       calls.push([new URL(url),params.method]);
+      if(url.includes('sync-product')&&syncResponse)return syncResponse();
       const value=url.endsWith('private-import')?{state:'confirmed',confirmedAt:'2026-12-21T10:00:00Z'}:
         url.includes('sync-product')?{updated:true,optionsVerified:true,priceVerified:false,priceCents:1036}:row;
       return Response.json(value);
     }};
   runInNewContext(js,ctx);
   await new Promise(resolve=>setImmediate(resolve));
-  return {el,calls};
+  return {el,calls,filters};
 }
+const previousId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const latest={draft:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',title:'Current',priceReady:true,priceCents:1540,baseCents:688,targetCents:500};
+const previous={id:previousId,name:'Earlier',price_cents:1351,pricing:{buy:351,ship:186,extra:39,fee:290,vat:2100,target:500},dsers:{product_id:previousId}};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+async function openEarlier(el) {
+  el.pastDrafts.open=true;
+  el.pastDrafts.dispatchEvent(new Event('toggle'));
+  await tick();
+  return el.pastList.children[0]?.children;
+}
+test('older private prices use their own product and amount without creating another order',async()=>{
+  const {el,calls,filters}=await dsers(latest,[previous,{...previous,id:latest.draft,dsers:{product_id:latest.draft}},{...previous,dsers:null}],
+    ()=>Response.json({updated:true,optionsVerified:true,priceVerified:true,priceCents:1351}));
+  assert.equal(filters.length,0);
+  const card=await openEarlier(el);
+  assert.equal(el.pastList.children.length,1);
+  assert.deepEqual(filters,[['seller_id','owner'],['kind','physical'],['is_listed',false],['not id',latest.draft]]);
+  assert.ok(card[2].href.endsWith(previousId));
+  assert.match(card[3].textContent,/13,51/);
+  card[3].dispatchEvent(new Event('click'));
+  card[3].dispatchEvent(new Event('click'));
+  await tick();
+  assert.equal(calls.length,3);
+  assert.equal(calls[2][1],'POST');
+  assert.match(calls[2][0].pathname,/private-sync-product$/);
+  assert.equal(calls[2][0].searchParams.get('draft'),previousId);
+  assert.equal(calls[2][0].searchParams.get('price'),'1351');
+  assert.match(card[4].textContent,/13,51 bevestigd/);
+  assert.match(el.syncProduct.textContent,/15,40/);
+  assert.equal(el.priceName.textContent,'Current');
+});
+test('unpriced earlier draft only offers a link, stale and incomplete confirmations never show success',async()=>{
+  const unpriced=await dsers(latest,[{...previous,pricing:null}]);
+  const missing=await openEarlier(unpriced.el);
+  assert.equal(missing.length,3);
+  assert.match(missing[1].textContent,/Stel eerst/);
+  assert.equal(unpriced.calls.length,2);
+  for(const [response,pattern] of [
+    [()=>new Response(null,{status:409}),/gewijzigd/],
+    [()=>Response.json({updated:true,optionsVerified:true,priceVerified:true,priceCents:1540}),/niet bevestigd/],
+    [()=>Response.json({updated:true,optionsVerified:false,priceVerified:true,priceCents:1351}),/niet bevestigd/]
+  ]) {
+    const {el,calls}=await dsers(latest,[previous],response);
+    const card=await openEarlier(el);
+    card[3].dispatchEvent(new Event('click'));
+    await tick();
+    assert.match(card[4].textContent,pattern);
+    assert.equal(card[3].disabled,true);
+    assert.equal(calls.length,3);
+  }
+});
+test('stale earlier buttons cannot act after switching to a fresh status',async()=>{
+  const {el,calls}=await dsers(latest,[previous]);
+  const card=await openEarlier(el);
+  el.refresh.dispatchEvent(new Event('click'));
+  await tick();
+  card[3].dispatchEvent(new Event('click'));
+  await tick();
+  assert.ok(calls.every(([,method])=>method==='GET'));
+});
 test('DSers shows original order, blocks unpriced action and links the correct draft',async()=>{
   const {el,calls}=await dsers({draft:'chosen',title:'Clips',priceReady:false,priceCents:342,
     baseCents:536,created:'2026-12-21T10:00:00Z',orderCents:342,orderNo:'TEST-01'});

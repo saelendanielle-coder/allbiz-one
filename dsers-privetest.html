@@ -28,6 +28,9 @@
     #priceState[data-ready=true] { color:#134a36; background:#e2f6ec; }
     #priceLink {display:inline-block; padding:.7rem 0; font-weight:650;}
     #syncProduct {margin-top:.5rem;}
+    #pastList article {margin:1rem 0; padding:.9rem; background:#f6f5fb; border-radius:.6rem; overflow-wrap:anywhere;}
+    #pastList p {margin:.45rem 0;}
+    #pastList button, #pastList a {display:block; margin-top:.8rem;}
     .brand {color:#6448ad; font-weight:700; font-size:.875rem;}
     details { border-top: 1px solid #e6e1f3; padding-top: 1rem; margin-top:1.75rem; }
     summary { cursor:pointer; font-weight:600; }
@@ -66,6 +69,13 @@
       <button id="order" type="button" hidden>Maak onbetaalde proefbestelling</button>
       <button id="syncProduct" type="button" class="secondary" hidden>Productgegevens bijwerken in DSers</button>
       <p id="syncResult" role="status"></p>
+      <details id="pastDrafts" hidden>
+        <summary>Eerdere privéconcepten</summary>
+        <p>Controleer eerst de inkoop en verzending voor je bestemming. Je kunt de opgeslagen prijs bijwerken in DSers. Je proefbestellingen blijven ongewijzigd.</p>
+        <button type="button" class="secondary" id="pastRefresh">Prijzen opnieuw ophalen</button>
+        <p id="pastStatus" role="status"></p>
+        <div id="pastList"></div>
+      </details>
     </section>
     <h2 style="margin-top:1.5rem">Zo werkt het</h2>
     <ol>
@@ -112,6 +122,11 @@
     const order = document.getElementById("order");
     const syncProduct = document.getElementById("syncProduct");
     const syncResult = document.getElementById("syncResult");
+    const pastDrafts = document.getElementById("pastDrafts");
+    const pastList = document.getElementById("pastList");
+    const pastStatus = document.getElementById("pastStatus");
+    const pastRefresh = document.getElementById("pastRefresh");
+    let pastVersion=0, updatingPast=false;
     const margin = document.getElementById("margin");
     const priceLink = document.getElementById("priceLink");
     const priceState = document.getElementById("priceState");
@@ -143,16 +158,19 @@
       activePrice=null;
       order.hidden=syncProduct.hidden=margin.hidden=true;
     }
+    async function sendPrice(id, requested) {
+      const r=await ownerRequest("sync-product?draft="+encodeURIComponent(id)+"&price="+requested,"POST");
+      return r.updated===true && r.optionsVerified===true && r.priceVerified===true && r.priceCents===requested
+        ? "DSers heeft de variant en de verkoopprijs van "+priceText(requested)+" bevestigd."
+        : "DSers heeft de prijs niet bevestigd. Controleer de variant en de verkoopprijs bij DSers.";
+    }
     syncProduct.addEventListener("click", async () => {
-      if (!draft || !activePrice || busy || ordering || syncProduct.disabled) return;
+      if (!draft || !activePrice || busy || ordering || updatingPast || syncProduct.disabled) return;
       const requested=activePrice;
       syncProduct.disabled = true;
       syncResult.textContent = "Het verborgen concept wordt bijgewerkt…";
       try {
-        const r = await ownerRequest("sync-product?draft=" + encodeURIComponent(draft)+"&price="+requested,"POST");
-        syncResult.textContent = r.updated && r.optionsVerified && r.priceVerified && r.priceCents===requested
-          ? "DSers heeft de variant en de verkoopprijs van "+priceText(requested)+" bevestigd."
-          : "DSers heeft de prijs niet bevestigd. Controleer de variant en de verkoopprijs bij DSers.";
+        syncResult.textContent = await sendPrice(draft,requested);
       } catch (e) {
         if(e.status===409) pausePricing();
         syncResult.textContent = e.status===409 ? "De prijs is gewijzigd of nog niet klaar. Kies Controleer status."
@@ -171,6 +189,74 @@
       if (!res.ok) throw Object.assign(new Error("Controle mislukt"),{status:res.status});
       return res.json();
     }
+    // Keep earlier price updates separate from the current draft and trial order.
+    // The existing owner endpoint rechecks the exact stored price and binding.
+    function earlierCard(row,version) {
+      const {id,price_cents:amount,pricing:c}=row;
+      const card=document.createElement("article");
+      const add=(tag,text)=>{
+        const el=document.createElement(tag);
+        el.textContent=text;
+        card.append(el);
+        return el;
+      };
+      add("strong",row.name);
+      const ready=Number.isSafeInteger(amount) && amount>0 &&
+        Number.isSafeInteger(c?.target) && c.target>0 && Number.isSafeInteger(c.buy) &&
+        Number.isSafeInteger(c.ship) && amount>=c.buy+c.ship+c.target;
+      add("p",ready ? "Opgeslagen prijs "+priceText(amount)+" · winstdoel "+priceText(c.target)
+        : "Stel eerst je kosten en winst in.");
+      const link=add("a","Kosten en winst controleren ↗");
+      link.href="./webshop-bouwen.html?v=20261221-kosten4#prijzen/"+encodeURIComponent(id);
+      link.target="_blank";
+      link.rel="noopener";
+      if (!ready) return card;
+      const send=add("button","Prijs van "+priceText(amount)+" bijwerken in DSers");
+      send.type="button";
+      const result=add("p","");
+      result.setAttribute("role","status");
+      send.addEventListener("click",async()=>{
+        if (version!==pastVersion || !pastDrafts.open || pastDrafts.hidden || !draft ||
+            id===draft || busy || ordering || updatingPast || syncProduct.disabled || send.disabled) return;
+        updatingPast=send.disabled=pastRefresh.disabled=true;
+        result.textContent="Prijs controleren bij DSers…";
+        try {
+          result.textContent=await sendPrice(id,amount);
+        } catch(e) {
+          result.textContent=e.status===409 ? "De prijs of het concept is gewijzigd. Haal de prijzen opnieuw op."
+            : "Geen bevestiging ontvangen. Controleer DSers en haal de prijzen opnieuw op.";
+        } finally {
+          updatingPast=pastRefresh.disabled=false;
+        }
+      });
+      return card;
+    }
+    async function loadEarlier() {
+      if (updatingPast) return;
+      const version=++pastVersion;
+      pastList.replaceChildren();
+      pastStatus.textContent="";
+      if (!draft || pastDrafts.hidden || !pastDrafts.open) return;
+      pastStatus.textContent="Eerdere privéconcepten ophalen…";
+      try {
+        const {data:{session}}=await client.auth.getSession();
+        if (!session?.user?.id || version!==pastVersion) throw Error();
+        const {data,error}=await client.from("allbiz_catalog_products")
+          .select("id,name,price_cents,pricing,dsers:allbiz_dsers_costs!inner(product_id)")
+          .eq("seller_id",session.user.id).eq("kind","physical").eq("is_listed",false)
+          .neq("id",draft).order("created_at",{ascending:false}).limit(1000);
+        if (version!==pastVersion) return;
+        if (error || !Array.isArray(data)) throw Error();
+        const rows=data.filter(row=>row.id!==draft && /^[a-f0-9-]{36}$/.test(row.id) &&
+          (Array.isArray(row.dsers) ? row.dsers[0] : row.dsers)?.product_id===row.id);
+        pastList.replaceChildren(...rows.map(row=>earlierCard(row,version)));
+        pastStatus.textContent=rows.length ? "" : "Geen eerdere privéconcepten gevonden.";
+      } catch {
+        if (version===pastVersion) pastStatus.textContent="Ophalen is niet gelukt. Controleer je sessie en probeer opnieuw.";
+      }
+    }
+    pastDrafts.addEventListener("toggle",loadEarlier);
+    pastRefresh.addEventListener("click",loadEarlier);
     checkApp.addEventListener("click", async () => {
       checkApp.disabled=true;
       resultApp.textContent="DSers wordt gecontroleerd…";
@@ -184,9 +270,11 @@
       } finally { checkApp.disabled=false; }
     });
     async function testOrder(create) {
-      if (ordering || (create && (!draft || !activePrice || busy || syncProduct.disabled))) return;
+      if (ordering || updatingPast || (create && (!draft || !activePrice || busy || syncProduct.disabled))) return;
       const requested=activePrice;
       ordering=true;
+      pastDrafts.hidden=true;
+      ++pastVersion;
       trial.hidden=false;
       pausePricing();
       syncResult.textContent="";
@@ -194,7 +282,11 @@
       try {
         const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft)+"&price="+requested : "order",create?"POST":"GET");
         draft = r.draft || null;
-        if (draft) showPrice(r);
+        if (draft) {
+          showPrice(r);
+          pastDrafts.hidden=false;
+          if (pastDrafts.open) void loadEarlier();
+        }
         if (!draft) {
           trialStatus.textContent="Geen verborgen testproduct beschikbaar.";
         } else if (r.created) {
@@ -217,8 +309,10 @@
     order.addEventListener("click",()=>testOrder(true));
     let busy = false;
     async function check(method) {
-      if (busy || ordering || syncProduct.disabled) return;
+      if (busy || ordering || updatingPast || syncProduct.disabled) return;
       busy = true;
+      pastDrafts.hidden=true;
+      ++pastVersion;
       pausePricing();
       retry.hidden = true;
       start.disabled = refresh.disabled = closeTest.disabled = true;
