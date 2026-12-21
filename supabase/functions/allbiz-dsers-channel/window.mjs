@@ -1,5 +1,5 @@
 import { ownerOrder, privateItems } from "./orders.mjs";
-import { dsersToken } from "./product.mjs";
+import { dsersToken, completePrivateDraft, syncPrivateProduct } from "./product.mjs";
 
 const site = "https://saelendanielle-coder.github.io";
 
@@ -28,6 +28,25 @@ export async function privateWindow(request, config) {
     if (!user.ok) return error(user.status >= 500 ? 503 : 401);
     if ((await user.json())?.id !== owner) return error(403);
     const path = new URL(request.url).pathname;
+    if (path.endsWith("/private-sync-product")) {
+      if (request.method !== "POST") return error(405);
+      const draft = new URL(request.url).searchParams.get("draft");
+      if (!draft || !/^[0-9a-f-]{36}$/.test(draft)) return error(400);
+      // The private RPC checks owner, store, binding, confirmation and listing.
+      const data = await privateItems(config,seller);
+      const item = data?.state === "ok" && data.items.find(r=>r.item?.productId === draft)?.item;
+      if (!item || item.status !== "Draft" || item.currency !== "EUR" ||
+          item.variants?.length !== 1 || item.variants[0]?.variantId !== draft) return error(409);
+      const optionsVerified = await syncPrivateProduct(config, item);
+      return Response.json({updated:true, optionsVerified},{headers});
+    }
+    if (path.endsWith("/private-retry")) {
+      if (request.method !== "POST") return error(405);
+      const status = await completePrivateDraft({
+        base, serviceKey, clientId, secret, catalogOwner:owner, testSeller:seller
+      });
+      return Response.json({confirmed:status===200}, {status,headers});
+    }
     if (path.endsWith("/private-check")) {
       if (request.method !== "POST") return error(405);
       const data = await privateItems(config,seller);

@@ -11,7 +11,7 @@ const secret = Deno.env.get("DSERS_CHANNEL_CLIENT_SECRET");
 
 Deno.serve(async (request) => {
   const url = new URL(request.url);
-  if (["/private-import","/private-order","/private-check"].some(s => url.pathname.endsWith(s))) {
+  if (["/private-import","/private-order","/private-check","/private-retry","/private-sync-product"].some(s => url.pathname.endsWith(s))) {
     return privateWindow(request, {
       base: Deno.env.get("SUPABASE_URL"), serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
       owner: catalogOwner, seller: testSeller, secret, clientId: Deno.env.get("DSERS_CHANNEL_CLIENT_ID"),

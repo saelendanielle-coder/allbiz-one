@@ -15,7 +15,7 @@ const sign = (message) => createHmac("sha256", env.DSERS_CHANNEL_CLIENT_SECRET).
 const item = {
   eventId: "event1", sellerId: "private-test",
   product: { title: "300 paper clips", description: "<p>Example</p>", currency: "EUR", status: "OnSelling",
-    variants: [{ stock: 7, price: "4.50", sku: "test", currency: "EUR" }] },
+    variants: [{ stock: 7, price: "450", sku: "test", currency: "EUR" }] },
 };
 const push = (body = item, query = "sign=" + sign(""), app = "123", type = "application/json; charset=utf-8") =>
   handle(new Request(base + "products/async-push?" + query, {
@@ -27,10 +27,11 @@ const status = (seller, ts = "") => {
   return handle(new Request(base + "stores/status?" + query + "&sign=" + sign(query)));
 };
 const draft = crypto.randomUUID();
-let calls, state, response;
+let calls, state, response, pending;
 beforeEach(() => {
   calls = [];
   state = "created";
+  pending = null;
   response = 200;
   globalThis.fetch = async (target, options) => {
     const url = new URL(target);
@@ -40,8 +41,17 @@ beforeEach(() => {
       assert.equal(options.headers.apikey, env.SUPABASE_SERVICE_ROLE_KEY);
       if (url.pathname === "/rest/v1/allbiz_dsers_private_bindings")
         return Response.json([{ seller_id: "private-test", dsers_store_id: "456" }]);
-      if (url.pathname === "/rest/v1/rpc/allbiz_dsers_accept_private_push")
+      if (url.pathname === "/rest/v1/rpc/allbiz_dsers_accept_private_product") {
+        pending = JSON.parse(options.body);
         return Response.json({state, id: draft});
+      }
+      if (url.pathname === "/rest/v1/rpc/allbiz_dsers_claim_confirmation") {
+        if (!pending) return Response.json(null);
+        return Response.json({id:draft, title:pending.p_title, description:pending.p_description,
+          cents:pending.p_cents, stock:pending.p_stock, event:pending.p_event,
+          sku:pending.p_sku, detail:pending.p_detail});
+      }
+      if (url.pathname === "/auth/v1/user") return Response.json({id:env.DSERS_PRIVATE_CATALOG_OWNER});
       if (url.pathname === "/rest/v1/allbiz_dsers_private_imports" && options.method === "PATCH")
         return Response.json([{draft_id:draft}]);
     }
@@ -58,7 +68,7 @@ test("accepts the sign-only private push, saves to configured owner and confirms
   const r = await push({...item, owner: "ignore", destination: "https://other.invalid", is_listed: true});
   assert.equal(r.status, 200);
   assert.equal(await r.text(), "");
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   const a = JSON.parse(calls[0].options.body);
   assert.equal(a.p_seller, env.DSERS_PRIVATE_STORE_ID);
   assert.equal(a.p_incoming, item.sellerId);
@@ -67,13 +77,13 @@ test("accepts the sign-only private push, saves to configured owner and confirms
   assert.match(a.p_hash, /^[a-f0-9]{64}$/);
   assert.equal(a.p_cents,450);
   assert.equal(a.p_description,"Example");
-  const b = JSON.parse(calls[2].options.body);
+  const b = JSON.parse(calls[3].options.body);
   assert.equal(b.eventId, item.eventId);
   assert.equal(b.product.productId, draft);
   assert.equal(b.product.status, "Draft");
-  assert.equal(b.product.variants[0].price, "4.50");
+  assert.equal(b.product.variants[0].price, "450");
   assert.equal(b.product.variants[0].stock, 7);
-  assert.equal(calls[3].url.searchParams.get("draft_id"), "eq."+draft);
+  assert.equal(calls[4].url.searchParams.get("draft_id"), "eq."+draft);
 });
 test("rejects missing, invalid, duplicated, status and non-contract query signatures", async () => {
   for (const q of ["", "sign="+"a".repeat(64), "sign="+sign("")+"&sign="+sign(""),
@@ -92,7 +102,7 @@ test("refuses malformed, oversized or non-JSON product bodies", async () => {
   assert.equal(calls.length,0);
 });
 test("refuses ambiguous variants, unsafe stock, currencies and prices", async () => {
-  for (const patch of [{price:"0.001"}, {stock:-1}, {price:"0.00"}, {currency:"USD"},
+  for (const patch of [{price:"0.001"}, {price:"0"}, {price:"10000001"}, {stock:-1}, {price:"0.00"}, {currency:"USD"},
       {stock:1000001}, {stock:1.5}, {price:"100000.01"}]) {
     const d = structuredClone(item);
     Object.assign(d.product.variants[0],patch);
@@ -122,7 +132,7 @@ test("rejects unbound, closed, conflicting or unfinished receipts and skips comp
 test("does not report success when the provider fails or the database is unavailable",async () => {
   response=400;
   assert.equal((await push()).status,503);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);
   globalThis.fetch=async()=>{throw new Error("offline");};
   assert.equal((await push()).status,503);
 });
@@ -179,7 +189,7 @@ test("owner window uses verified owner and server seller for every action", asyn
 });
 
 const sampleId = crypto.randomUUID();
-const row = {item:{productId:draft, title:"paper clips", status:"Draft", variants:[{price:"4.50",variantId:draft}]},
+const row = {item:{productId:draft, title:"paper clips", status:"Draft", currency:"EUR", variants:[{price:"450",variantId:draft}]},
   created:"2026-12-19T13:00:00Z",orderId:sampleId,requested:null};
 const signedRead = (route,query="sellerId=private-test",client="123")=>handle(
   new Request(base+route+"?"+query+"&sign="+sign(query),{headers:{"X-Open-App-Id":client}}));
@@ -227,7 +237,10 @@ test("private order is unpaid, on hold, with no shipping destination",async()=>{
 });
 test("private product and currency resolve to the confirmed draft only",async()=>{
   fakePrivate();
-  assert.deepEqual((await (await signedRead("products/"+draft)).json()).data,row.item);
+  const data = (await (await signedRead("products/"+draft)).json()).data;
+  assert.equal(data.productId,draft);
+  assert.equal(data.options[0].name,"default");
+  assert.equal(data.variants[0].options[0].valueName,"default");
   assert.deepEqual((await (await signedRead("products","publishedStatus=PUBLISHED&sellerId=private-test")).json()).data,[]);
   assert.equal((await signedRead("products/"+crypto.randomUUID())).status,404);
   assert.deepEqual(await (await signedRead("stores/currency")).json(),{currency:"EUR"});
@@ -259,4 +272,104 @@ test("owner app check returns a boolean only, never an access token",async()=>{
   fakePrivate();
   assert.equal((await ownerCall("private-check",false)).status,401);
   assert.deepEqual(await (await ownerCall("private-check")).json(),{connected:true});
+});
+
+function clips() {
+  const d = structuredClone(item);
+  d.product.options = [{name:"Color",optionId:"14",values:[{name:"300pcs",valueId:"29"}]}];
+  Object.assign(d.product.variants[0],{price:"342", options:[{optionId:"14",valueId:"29"}]});
+  return d;
+}
+function paired(product,name,value) {
+  const [spec] = product.options;
+  const [link] = product.variants[0].options;
+  assert.equal(spec.name,name);
+  assert.equal(spec.values[0].name,value);
+  assert.ok(spec.optionId && spec.values[0].valueId);
+  assert.equal(link.optionName,spec.name);
+  assert.equal(link.valueName,value);
+  assert.equal(link.optionId,spec.optionId);
+  assert.equal(link.valueId,spec.values[0].valueId);
+}
+const confirmation = () => JSON.parse(calls.findLast(x=>x.url.pathname.endsWith("/push-back")).options.body);
+test("optionless products use default for both sides on push-back",async()=>{
+  assert.equal((await push()).status,200);
+  paired(confirmation().product,"default","default");
+});
+test("product-only options, variant-only names and linked IDs resolve the same selection",async()=>{
+  const a=clips(), b=clips(), c=clips();
+  delete a.product.variants[0].options;
+  delete b.product.options;
+  b.product.variants[0].options=[{optionName:"Color",valueName:"300pcs",imgUrl:"https://other.invalid/img.png"}];
+  for (const body of [a,b,c]) {
+    assert.equal((await push(body)).status,200);
+    const p=confirmation().product;
+    paired(p,"Color","300pcs");
+    assert.equal(p.variants[0].options[0].imgUrl,undefined);
+    assert.equal(p.variants[0].price,"342");
+    const save=JSON.parse(calls.at(-1).options.body);
+    assert.deepEqual(save.channel_item,p);
+    assert.equal(save.pending_detail,null);
+  }
+});
+test("no silent selection when multiple choices are ambiguous or inconsistent",async()=>{
+  const a=clips(), b=clips();
+  a.product.options[0].values.push({name:"100pcs",valueId:"52"});
+  a.product.variants[0].options=[];
+  b.product.variants[0].options[0].valueName="100pcs";
+  assert.equal((await push(a)).status,400);
+  assert.equal((await push(b)).status,400);
+  assert.equal(calls.length,0);
+});
+test("failed callback and owner retry reuse one draft, event, SKU, price, media and options",async()=>{
+  const body=clips();
+  body.product.mainImgUrl="https://ae01.alicdn.com/kf/S98765432.jpg";
+  response=400;
+  assert.equal((await push(body)).status,503);
+  const original=confirmation();
+  paired(original.product,"Color","300pcs");
+  response=200;
+  assert.equal((await ownerCall("private-retry",false)).status,401);
+  assert.equal((await ownerCall("private-retry")).status,200);
+  assert.deepEqual(confirmation(),original);
+  assert.equal(calls.filter(x=>x.url.pathname.endsWith("/allbiz_dsers_accept_private_product")).length,1);
+});
+test("push-back, single product and product list return identical channel options",async()=>{
+  assert.equal((await push(clips())).status,200);
+  const product=confirmation().product;
+  fakePrivate([{item:product}]);
+  const detail=(await (await signedRead("products/"+draft)).json()).data;
+  const list=(await (await signedRead("products")).json()).data;
+  paired(detail,"Color","300pcs");
+  assert.deepEqual(detail,product);
+  assert.deepEqual(list,[product]);
+});
+test("owner sync uses only the existing draft and verifies both echoed option sets",async()=>{
+  const sync="private-sync-product?draft="+draft;
+  fakePrivate([{item:{...row.item,options:clips().product.options}}]);
+  const local=globalThis.fetch;
+  let sent;
+  let mode="ok";
+  globalThis.fetch=async (target,options)=>{
+    if (new URL(target).pathname!=="/api/2023-07-01/products") return local(target,options);
+    assert.equal(options.method,"PUT");
+    const body=JSON.parse(options.body);
+    assert.equal(body.sellerId,env.DSERS_PRIVATE_STORE_ID);
+    sent=body.product;
+    if (mode==="incomplete") return Response.json({data:{...sent,options:[]}});
+    if (mode==="no-echo") return new Response(null,{status:200});
+    return Response.json({data:sent});
+  };
+  assert.equal((await ownerCall(sync,false)).status,401);
+  assert.equal((await ownerCall("private-sync-product?draft="+crypto.randomUUID())).status,409);
+  assert.equal(sent,undefined);
+  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:true});
+  paired(sent,"Color","300pcs");
+  assert.equal(sent.productId,draft);
+  assert.equal(sent.variants[0].variantId,draft);
+  assert.equal(sent.status,"Draft");
+  mode="incomplete";
+  assert.equal((await ownerCall(sync)).status,503);
+  mode="no-echo";
+  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:false});
 });

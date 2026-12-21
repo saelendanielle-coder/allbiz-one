@@ -1,3 +1,4 @@
+import { channelProduct } from "./options.mjs";
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
 
 const noStore = { "Cache-Control":"no-store" };
@@ -45,12 +46,12 @@ function trial(row) {
   const stamp = seconds(created);
   return {
     orderId, orderNo:orderNumber(row), createdAt:stamp, updatedAt:stamp,
-    currency:"EUR", price:String(Math.round(Number(variant.price)*100)),
+    currency:"EUR", price:variant.price,
     address:{country:"Belgium",countryCode:"BE",contactName:"PRIVATE TEST - DO NOT SHIP"},
     note:"Albiz One private test. Unpaid. Do not purchase or ship.",
     lineItems:[{
       lineItemId:orderId,productId:item.productId,variantId:variant.variantId,
-      title:item.title,quantity:1,price:variant.price,fulfilledQuantity:0,
+      title:item.title,variantTitle:variant.title,quantity:1,price:variant.price,fulfilledQuantity:0,
       fulfillableQuantity:0,refundedQuantity:0,
       status:["ORDER_ITEM_STATUS_UNPAID","ORDER_ITEM_STATUS_ON_HOLD"],
     }],
@@ -83,7 +84,7 @@ export async function servePrivateRead(request, config, route) {
     if (route.endsWith("/count/all")) return ok({data:{total:String(rows.length)}});
     if (route.startsWith("products/")) {
       const row = rows.find(r=>r.item.productId===route.slice(9));
-      return row ? ok({data:row.item}) : fail(404);
+      return row ? ok({data:channelProduct(row.item)}) : fail(404);
     }
     const key = r=> orders ? r.orderId : r.item.productId;
     if (orders) {
@@ -111,7 +112,7 @@ export async function servePrivateRead(request, config, route) {
       rows=rows.slice(Math.max(page-1,0)*size);
     }
     const slice=rows.slice(0,size);
-    const result=ok({data:slice.map(r=>orders?trial(r):r.item),
+    const result=ok({data:slice.map(r=>orders?trial(r):channelProduct(r.item)),
       searchAfter:rows.length>size?key(slice.at(-1)):""});
     // An observed signed read is separate from success in the DSers UI.
     const ids=orders?slice.filter(r=>!r.requested&&uuid.test(r.orderId)).map(r=>r.orderId):[];

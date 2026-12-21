@@ -1,14 +1,11 @@
 import { verifyDsersRequest } from "../_shared/dsers-signature.mjs";
+import { plain, variantDetails, channelProduct, optionsMatch } from "./options.mjs";
 
 const origin = "https://open-dsers-seller-api-gw.dsers.com";
 const endpoint = "/api/2023-07-01/products/async-push";
 const reply = (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const bounded = (s, n) => typeof s === "string" && s.length > 0 &&
   s.length <= n && s === s.trim() && !/[\u0000-\u001f\u007f]/.test(s);
-const plain = (s, n) => typeof s !== "string" ? "" : Array.from(s
-  .replace(/<[^<>]{0,4096}>/g, " ").replace(/[<>\u0000-\u001f\u007f]/g, " ")
-  .replace(/\s+/g, " ").trim()).slice(0, n).join("");
-
 async function readProduct(request) {
   const reader = request.body?.getReader();
   if (!reader) return reply(400);
@@ -42,12 +39,15 @@ function normalize(product) {
   const v = product.variants[0];
   if (Array.from(title).length < 2 || !v || (v.currency && v.currency !== "EUR") ||
       !Number.isInteger(v.stock) || v.stock < 0 || v.stock > 1000000 ||
-      typeof v.price !== "string" || !/^\d{1,7}(?:\.\d{1,2}0{0,6})?$/.test(v.price)) return null;
-  const [whole, fraction = ""] = v.price.split(".");
-  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
+      typeof v.price !== "string" || !/^\d{1,8}$/.test(v.price)) return null;
+  // DSers sends the EUR amount in cents. Keep that unit for the catalog,
+  // the confirmation and the trial order.
+  const cents = Number(v.price);
   if (cents < 1 || cents > 10000000) return null;
+  const detail = variantDetails(product,v);
+  if (!detail || new TextEncoder().encode(JSON.stringify(detail)).length > 49152) return null;
   return { title, description: plain(product.description, 2000), cents,
-    stock: v.stock, sku: plain(v.sku, 128) };
+    stock: v.stock, sku: plain(v.sku, 128), detail };
 }
 
 async function database(config, path, body, method = "POST") {
@@ -79,13 +79,44 @@ export async function dsersToken(config) {
   return token;
 }
 
-async function confirmDraft(config, eventId, id, fields) {
-  const token = await dsersToken(config);
-  const product = { productId: id, title: fields.title, description: fields.description,
-        currency: "EUR", status: "Draft", options: [],
+export async function syncPrivateProduct(config, item) {
+  const product = channelProduct(item);
+  const token=await dsersToken(config);
+  const result=await fetch(origin+"/api/2023-07-01/products",{
+    method:"PUT",redirect:"error",signal:AbortSignal.timeout(6000),
+    headers:{Authorization:"Bearer "+token,"Content-Type":"application/json",Accept:"application/json"},
+    body:JSON.stringify({sellerId:config.seller,product}),
+  });
+  if(result.status!==200) {
+    console.warn("DSers private product update HTTP",result.status);
+    throw new Error("Update not accepted");
+  }
+  const raw=(await result.text()).trim();
+  let verified = false;
+  if (raw) {
+    const body=JSON.parse(raw);
+    if (!body || body.error || body.errMsg || body.reason || body.success===false ||
+        (body.code!=null && ![0,"0",200,"200","OK","SUCCESS"].includes(body.code)) ||
+        (body.data?.productId && body.data.productId!==product.productId)) throw new Error("Product mismatch");
+    verified = optionsMatch(body.data, product);
+    if (body.data && (body.data.options != null || body.data.variants != null) && !verified) {
+      console.warn("DSers returned different product options");
+      throw new Error("Unconfirmed product options");
+    }
+  }
+  console.info("DSers private product update", verified ? "options verified" : "accepted without option echo");
+  return verified;
+}
+
+async function confirmDraft(config, eventId, id, fields, detail) {
+  const product = channelProduct({ productId: id, title: fields.title, description: fields.description,
+        currency: "EUR", status: "Draft", options:detail.options || [],
+        mainImgUrl:detail.main, medias:detail.main ? [detail.main] : undefined,
         variants: [{ variantId: id, sku: fields.sku || id, currency: "EUR",
-          price: (fields.cents / 100).toFixed(2), stock: fields.stock, options: [] }],
-      };
+          price: String(fields.cents), stock: fields.stock, options: detail.links || [],
+          title:detail.title || undefined, imgUrl:detail.img }],
+      });
+  const token = await dsersToken(config);
   const result = await fetch(origin + "/api/2023-07-01/products/push-back", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(6000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
@@ -95,7 +126,10 @@ async function confirmDraft(config, eventId, id, fields) {
     }),
   });
   if (result.status !== 200) {
-    console.warn("DSers private confirmation HTTP", result.status);
+    // Restrict logs to error categories and field names, never the received payload or credentials.
+    const msg = (await result.text()).slice(0,4096);
+    const hints = msg.match(/\b(?:[A-Z_]{3,48}|[0-9]{1,6}|error|message|missing|invalid|required|wrong|parse|failed|not|found|expired|exist|cannot|empty|already|exist[s]?|status|option[s]?|value[s]?|variant[s]?|currency|sku|price|title|image|mainImgUrl|productId|product|store|sellerId|stock|eventId|time|description|app|access|denied|decimal|integer|optionId|variantId|token|unmarshal|int64|type|format|length|must|be|less|than|more|greater|unknown|field|order|lineItemId)\b/g) ?? [];
+    console.warn("DSers private confirmation HTTP", result.status, hints.slice(0,40).join(" "));
     throw new Error("confirmation failed");
   }
   const body = (await result.text()).trim();
@@ -141,29 +175,47 @@ export async function receivePrivateProduct(request, config) {
   let step = "save";
   try {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.raw)));
-    const receipt = await database(config, "rpc/allbiz_dsers_accept_private_push", {
+    const receipt = await database(config, "rpc/allbiz_dsers_accept_private_product", {
       p_seller: config.testSeller, p_incoming: sellerId, p_event: eventId,
       p_hash: Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join(""),
       p_owner: config.catalogOwner, p_title: fields.title, p_description: fields.description,
-      p_cents: fields.cents, p_stock: fields.stock,
+      p_cents: fields.cents, p_stock: fields.stock, p_sku: fields.sku, p_detail: fields.detail,
     });
     if (receipt?.state === "done") return reply(200);
     if (receipt?.state === "unbound") return reply(403);
     if (receipt?.state === "closed") return reply(403);
     if (receipt?.state === "conflict") return reply(409);
     if (receipt?.state !== "created" || !/^[0-9a-f-]{36}$/.test(receipt.id)) return reply(503);
-    step = "confirm";
-    const channelItem = await confirmDraft(config, eventId, receipt.id, fields);
-    step = "record";
-    const saved = await database(config, "allbiz_dsers_private_imports?draft_id=eq." +
-      receipt.id + "&confirmed_at=is.null&select=draft_id", {
-        confirmed_at: new Date().toISOString(), channel_item: channelItem,
-      }, "PATCH");
-    if (saved?.length !== 1 || saved[0].draft_id !== receipt.id) return reply(503);
-    console.info("DSers private draft confirmed");
-    return reply(200);
+    return reply(await completePrivateDraft(config,receipt.id));
   } catch {
     console.warn("DSers private push failed at", step);
     return reply(503);
+  }
+}
+
+// A retry can only reuse the original event for the current unlisted draft.
+// The DB serializes attempts. No product, event or owner is accepted from a browser.
+export async function completePrivateDraft(config, draft=null) {
+  let step = "claim";
+  try {
+    const row=await database(config,"rpc/allbiz_dsers_claim_confirmation",{
+      p_seller:config.testSeller,p_owner:config.catalogOwner,p_draft:draft,p_sku:null
+    });
+    if (!row?.id || !bounded(row.event,200) || (draft && row.id!==draft)) return 409;
+    if (!Number.isSafeInteger(row.cents) || row.cents<=0 || !Number.isSafeInteger(row.stock) ||
+        row.stock < 0 || !bounded(row.title,320) || Array.from(row.title).length > 160) return 422;
+    step="confirm";
+    const channelItem=await confirmDraft(config,row.event,row.id,row,row.detail ?? {});
+    step="record";
+    const params=new URLSearchParams({draft_id:"eq."+row.id,confirmed_at:"is.null",select:"draft_id"});
+    const saved=await database(config,"allbiz_dsers_private_imports?"+params,{
+      confirmed_at:new Date().toISOString(),channel_item:channelItem,pending_sku:null,pending_detail:null,
+    },"PATCH");
+    if (saved?.length !== 1 || saved[0].draft_id!==row.id) return 503;
+    console.info("DSers private draft confirmed");
+    return 200;
+  } catch {
+    console.warn("DSers private confirmation failed at", step);
+    return 503;
   }
 }

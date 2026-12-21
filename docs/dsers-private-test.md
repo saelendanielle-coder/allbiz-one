@@ -67,3 +67,21 @@ A store rebind or publication of the draft removes it from query results.
 Check the order sync in DSers. A first_requested_at timestamp shows that a
 signed list request included the test order. Confirm that the TEST number is
 visible in DSers before declaring the end-to-end test successful.
+
+## Product options and retries
+
+Keep prices in cents throughout the private import, confirmation and test order.
+The import transaction stores the selected variant options and SKU on the receipt.
+An owner retry reuses this snapshot, and a successful confirmation clears it.
+Products without any options use `default` for both the name and value.
+Ambiguous choices are rejected before creating a draft.
+
+For an existing confirmed draft, use **Productgegevens bijwerken in DSers** on
+the private test page. This sends a PUT for the same draft. Check the returned
+`optionsVerified` flag to distinguish an echoed selection from an acknowledgement
+without the full product. In DSers, verify the store and supplier variant under
+**Basic Mapping** and reopen the saved mapping and unpaid test order. Do not
+place a supplier order during this test.
+
+Run `supabase/tests/dsers-options.sql` as a database operator to check a
+failed confirmation followed by an owner retry. All test rows roll back.
