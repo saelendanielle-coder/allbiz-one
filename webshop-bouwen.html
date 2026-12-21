@@ -2,9 +2,9 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f3fb;color:#201b35;font:15px/1.5 system-ui,Arial,sans-serif}header{background:#241247;color:#fff;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header h1{font-size:20px;margin:0}a{color:inherit}header a{color:#fff}.shell{display:grid;grid-template-columns:215px minmax(310px,470px) minmax(320px,1fr);gap:15px;padding:15px;max-width:1700px;margin:auto}.sidebar,.settings,.preview{background:#fff;border:1px solid #e2dcef;border-radius:16px;padding:17px;min-width:0}.sidebar button{display:block;width:100%;text-align:left;background:transparent;color:#32284f;margin:4px 0;border-radius:9px}.sidebar button.active{background:#e9e1ff;color:#40208d}.sidebar p{font-size:12px;color:#716786}.settings section{display:none}.settings section.active{display:block}h2{font-size:20px;margin:0 0 10px}h3{font-size:16px;margin:18px 0 8px}label{display:block;font-weight:650;margin:12px 0 4px}input,select,textarea{width:100%;border:1px solid #c9c2d9;border-radius:9px;padding:10px;font:inherit;background:#fff;color:#211b35}input[type=color]{height:44px;padding:3px}input[type=file]{font-size:13px}textarea{min-height:72px}button{background:#5834b1;color:#fff;border:0;border-radius:9px;padding:10px 13px;font-weight:650;cursor:pointer;margin:6px 4px 4px 0}button.alt{background:#eee8fc;color:#41257e}button.danger{background:#fff0f0;color:#a52828}.hint,.small{font-size:13px;color:#70677e}.notice{background:#f3efff;border-radius:9px;padding:12px;font-size:13px}.item{border:1px solid #e4dff0;padding:11px;border-radius:11px;margin:9px 0}.item button{font-size:12px;padding:6px 9px}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.preview{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 28px);overflow:auto}.store{border:1px solid #e1dbe9;border-radius:12px;overflow:hidden;background:#fff;color:#252035}.storebar{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:15px;flex-wrap:wrap}.storebar strong{font-size:20px}.hero{padding:45px 20px;text-align:center;background:#eee8ff}.hero h2{font-size:30px;margin:0}.hero p{margin:8px 0 20px}.storebtn{display:inline-block;padding:11px 18px;border-radius:8px;background:#5d37ad;color:white;text-decoration:none}.storebody{padding:20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}.card{border:1px solid #e7e2ed;border-radius:10px;overflow:hidden}.card img{width:100%;height:145px;object-fit:cover}.photo{height:145px;background:#f1ecfa;display:grid;place-items:center;font-size:35px}.card .info{padding:10px}.card strong{display:block}.card small{color:#6b647a}.foot{background:#f7f5fb;padding:18px;text-align:center;font-size:13px}.pill{display:inline-block;border-radius:20px;background:#e9e1ff;padding:4px 10px;font-size:12px}.status{padding:10px;background:#eae4fa;border-radius:9px;margin-top:12px;font-size:13px}.section-title{border-bottom:1px solid #e5dfed;padding-bottom:8px}@media(max-width:1150px){.shell{grid-template-columns:180px minmax(0,1fr)}.preview{grid-column:1/-1;position:static;max-height:none}}@media(max-width:650px){.shell{display:block;padding:8px}.sidebar,.settings,.preview{margin-bottom:10px}.sidebar{display:flex;overflow-x:auto;gap:6px;align-items:center}.sidebar button{white-space:nowrap;width:auto;flex:none}.sidebar p{display:none}.row{grid-template-columns:1fr}.hero{padding:24px 12px}}
 .photo-picker{position:relative;display:flex;align-items:center;justify-content:center;min-height:76px;border:2px dashed #7959c5;border-radius:12px;background:#f4efff;color:#3b236f;font-weight:700;text-align:center;margin-top:12px;overflow:hidden}.photo-picker input[type=file]{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;opacity:0!important;cursor:pointer!important;z-index:3!important;padding:0!important;border:0!important}.photo-picker span{pointer-events:none;padding:12px}</style>
-<link rel="stylesheet" href="./allbiz-pricing.css?v=20261221-margin1">
-<script src="./allbiz-pricing.js?v=20261221-margin1"></script>
-<script src="./allbiz-price-catalog.js?v=20261221-margin1"></script>
+<link rel="stylesheet" href="./allbiz-pricing.css?v=20261221-margin2">
+<script src="./allbiz-pricing.js?v=20261221-margin2"></script>
+<script src="./allbiz-price-catalog.js?v=20261221-margin2"></script>
 </head><body>
 <header><h1>🛍️ Albiz One — Webshopbouwer</h1><div><a href="./index.html">← Voorpagina</a> &nbsp; <span class="pill">Ontwerpmodus · nog niet live</span></div></header>
 <div class="shell"><aside class="sidebar"><p>BEHEER JE WEBSHOP</p>
@@ -17,14 +17,16 @@
 <h2>Winst instellen</h2>
 <p>Kies een fysiek product uit je online catalogus of een geïmporteerd concept. Iedere verkoper bepaalt zelf de gewenste winst per stuk.</p>
 <label for="price-product">Mijn producten</label>
+<p id="price-overview" class="ab-note" hidden></p>
 <select id="price-product" style="max-width:100%" disabled><option value="">Kies een product</option></select>
 <button type="button" class="alt" id="price-load">Producten opnieuw ophalen</button>
 <fieldset id="price-edit" class="ab-editor" style="border:0;padding:0;margin:0" hidden>
 <div class="ab-note" id="price-info"></div>
 <div id="catalog-costs"></div>
+<div id="price-comparison" class="ab-note" role="status" hidden></div>
 <label for="price-sale">Verkoopprijs inclusief eventuele btw (€)</label>
 <input id="price-sale" type="number" step=".01" min=".01" max="100000" inputmode="decimal">
-<p class="hint">De app berekent de minimumprijs zodra je alle velden invult. Je kunt de verkoopprijs verhogen. Controleer bij DSers de kosten van de juiste variant en bestemming.</p>
+<p class="hint">De app berekent de minimumprijs zodra je alle velden invult. Een hogere, eerder gekozen prijs blijft behouden. Je kunt de prijs zelf aanpassen. Controleer bij DSers de kosten van de juiste variant en bestemming.</p>
 <button type="button" id="price-save" disabled>Verkoopprijs opslaan</button>
 </fieldset>
 <p id="price-feedback" role="status" aria-live="polite"></p>

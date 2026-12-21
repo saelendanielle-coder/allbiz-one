@@ -4,8 +4,32 @@ window.openAlbizPrices = function (account, section) {
   const $ = id => section.querySelector('#'+id);
   const choice=$('price-product'), price=$('price-sale'), editor=$('price-edit');
   const message=$('price-feedback'), save=$('price-save'), refresh=$('price-load');
+  const comparison=$('price-comparison'), overview=$('price-overview');
   const form=ui.mount($('catalog-costs'), price, 'catalog');
   let rows=[], owner=null, current=null, saving=false;
+  const ready=p=>ui.meets(p.price_cents,p.pricing);
+  const optionText=p=>(ready(p)?'✓ ':'Te controleren · ')+p.name+' · '+ui.eur(p.price_cents);
+  function countPending() {
+    const pending=rows.filter(p=>!ready(p)).length;
+    overview.hidden=!rows.length;
+    overview.textContent=pending ? (pending===1?'1 product vraagt':'Er zijn '+pending+' producten die')+
+      (pending===1?' nog een prijscontrole.':' nog een prijscontrole vragen.') : 'Alle geladen producten dekken hun winstdoel.';
+    overview.dataset.mode=pending?'warn':'ok';
+  }
+  function compare() {
+    comparison.hidden=true;
+    if(!current)return;
+    const costs=form.read(), before=ui.breakdown(costs,current.price_cents);
+    if(!before)return;
+    const valid=ui.meets(before.price,costs);
+    if(valid && ui.parse(price.value)===before.price)return;
+    const result=before.profit<0?ui.eur(-before.profit)+' verlies':before.profit===0?'geen winst':ui.eur(before.profit)+' winst';
+    const short=typeof costs.target==='number' && costs.target>0 && costs.target>before.profit;
+    comparison.textContent='Bij de opgeslagen prijs van '+ui.eur(before.price)+' en deze kosten maak je '+result+
+      ' per stuk.'+(short?' Dat is '+ui.eur(costs.target-before.profit)+' onder je doel.':'');
+    comparison.dataset.mode=before.profit<=0||short?'warn':'ok';
+    comparison.hidden=false;
+  }
   function show() {
     current=rows.find(p=>p.id===choice.value);
     editor.hidden=!current;
@@ -19,7 +43,7 @@ window.openAlbizPrices = function (account, section) {
   async function load() {
     if(saving||refresh.disabled)return;
     const previous=choice.value;
-    refresh.disabled=true;editor.hidden=true;choice.disabled=true;current=null;owner=null;rows=[];
+    refresh.disabled=true;editor.hidden=true;choice.disabled=true;current=null;owner=null;rows=[];overview.hidden=true;
     choice.replaceChildren(new Option('Kies een product',''));
     message.textContent='Producten ophalen…';
     try {
@@ -29,20 +53,29 @@ window.openAlbizPrices = function (account, section) {
         .eq('seller_id',user.id).eq('kind','physical').order('created_at',{ascending:false}).limit(1000);
       if(error)throw Error('Producten ophalen is niet gelukt.');
       owner=user.id;rows=data||[];
-      for(const row of rows) {
-        const ready=ui.meets(row.price_cents,row.pricing);
-        choice.add(new Option((ready?'✓ ':'')+row.name+' · '+ui.eur(row.price_cents),row.id));
+      const linked=location.hash.split('/')[1];
+      // Do not silently substitute another product, even in a catalog of one.
+      if (linked && /^[a-f0-9-]{36}$/.test(linked) && !rows.some(p=>p.id===linked) && rows.length>=1000) {
+        const found=await client.from('allbiz_catalog_products')
+          .select('id,name,price_cents,is_listed,pricing,updated_at')
+          .eq('seller_id',user.id).eq('kind','physical').eq('id',linked).maybeSingle();
+        if(found.data?.id===linked)rows.push(found.data);
       }
+      rows.sort((a,b)=>Number(ready(a))-Number(ready(b)));
+      for(const row of rows) choice.add(new Option(optionText(row),row.id));
+      countPending();
       choice.disabled=!rows.length;
-      const wanted=location.hash.split('/')[1]||previous;
-      choice.value=rows.some(p=>p.id===wanted)?wanted:rows.length===1?rows[0].id:'';
+      const wanted=linked||previous;
+      choice.value=rows.some(p=>p.id===wanted)?wanted:!wanted&&rows.length===1?rows[0].id:'';
       show();
-      if(!current)message.textContent=rows.length?'Kies een artikel om je winst in te stellen.':'Nog geen fysieke producten in je online catalogus.';
+      if(!current)message.textContent=wanted?'Dit product is niet gevonden in je account. Controleer je account of kies zelf een product.':
+        rows.length?'Kies een artikel om je winst in te stellen.':'Nog geen fysieke producten in je online catalogus.';
     }catch(error){message.textContent=error.message||'Log eerst in bij Albiz One.';}
     finally{refresh.disabled=false;}
   }
   choice.onchange=show;refresh.onclick=load;
   price.addEventListener('ab-price-status',()=>{
+    compare();
     save.disabled=saving||!current||!form.valid();
     message.textContent='';
   });
@@ -66,7 +99,8 @@ window.openAlbizPrices = function (account, section) {
       if(error || !data || data.id!==row.id || data.price_cents!==next || !ui.meets(next,data.pricing))
         throw Error('Prijs niet bevestigd. Haal de producten opnieuw op en controleer de kosten.');
       Object.assign(row,data);
-      choice.selectedOptions[0].textContent='✓ '+row.name+' · '+ui.eur(next);
+      choice.selectedOptions[0].textContent=optionText(row);
+      countPending();
       show();
       message.textContent='Prijs opgeslagen in de online catalogus. '+(row.is_listed?'':'Je concept blijft privé. ')+
         'Bestaande bestellingen zijn ongewijzigd.';

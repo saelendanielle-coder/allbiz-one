@@ -56,6 +56,7 @@
       '<div class="ab-summary" role="status" aria-live="polite"></div>'+
       '<p>Raming vóór inkomstenbelasting. Controleer je tarieven en verzendkosten opnieuw wanneer ze veranderen.</p>';
     const controls = {}, grid=container.querySelector('.ab-inputs'), summary=container.querySelector('.ab-summary');
+    let preferred=null;
     for (const k of keys) {
       const label=document.createElement('label'), input=document.createElement('input');
       label.textContent=labels[k];
@@ -75,7 +76,10 @@
     }
     function render(reprice=false) {
       const c=read(), result=quote(c);
-      if (result && reprice) price.value=decimal(result.price);
+      if (result && reprice) {
+        // Respect an explicitly chosen higher price when any cost changes.
+        price.value=decimal(meets(preferred,c) ? preferred : result.price);
+      }
       const current=parse(price.value), estimate=breakdown(c,current);
       const invalid=keys.find(k=>controls[k].value.trim() && !valid(k,c[k]));
       for (const k of keys) controls[k].setAttribute('aria-invalid',String(k===invalid));
@@ -88,8 +92,9 @@
         if (!meets(current,c)) {
           describe('Minimale verkoopprijs '+eur(result.price),'Deze prijs is te laag voor je winstdoel. Verhoog de verkoopprijs of wijzig je doel.','warn');
         } else {
+          const minimum=current>result.price ? 'Minimumprijs voor je winstdoel '+eur(result.price)+'. ' : '';
           describe('Verkoopprijs '+eur(current)+' · winst '+eur(estimate.profit),
-            'Kosten '+eur(estimate.total)+' inclusief '+eur(estimate.vat)+' btw en '+eur(estimate.fee)+' procentuele kosten.','ok');
+            minimum+'Kosten '+eur(estimate.total)+' inclusief '+eur(estimate.vat)+' btw en '+eur(estimate.fee)+' procentuele kosten.','ok');
         }
       } else if (keys.every(k=>valid(k,c[k]))) {
         describe('Geen geldige verkoopprijs','Met deze bedragen of tarieven past de prijs niet binnen de limiet van € 100.000.','warn');
@@ -103,6 +108,7 @@
       price.dispatchEvent(new CustomEvent('ab-price-status'));
     }
     function load(c={},gross=null) {
+      preferred=meets(gross,c) ? gross : null;
       for (const k of keys) controls[k].value=decimal(c?.[k]);
       price.value=decimal(gross);render(false);
     }
@@ -117,7 +123,13 @@
       for(const field of Object.values(controls)) field.disabled=!active;
       if(active) render(false); else price.min='0.01';
     }
-    price.addEventListener('input',()=>{if(!container.hidden) render(false)});
+    price.addEventListener('input',()=>{
+      if(!container.hidden) {
+        const n=parse(price.value);
+        preferred=meets(n,read()) ? n : null;
+        render(false);
+      }
+    });
     render(false);
     return {load,inputs,enable,read,valid:()=>meets(parse(price.value),read())};
   }

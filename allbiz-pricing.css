@@ -21,4 +21,7 @@
 .ab-editor select { max-width:100%; min-width:0; text-overflow:ellipsis }
 .ab-editor [role=status],.ab-note { overflow-wrap:anywhere }
 .ab-note { padding:10px 12px; border-radius:9px; color:#3e3169; background:#f4f0ff; font-size:14px; margin:10px 0 }
+.ab-note[hidden] { display:none!important }
+.ab-note[data-mode=warn] { color:#7a3114; background:#fff0df }
+.ab-note[data-mode=ok] { color:#134a36; background:#e2f6ec }
 @media (max-width:380px) { .ab-price { padding:12px } .ab-price .ab-inputs { grid-template-columns:1fr } }

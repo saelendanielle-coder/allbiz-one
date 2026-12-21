@@ -19,6 +19,15 @@
     .tools {display:flex; gap:.6rem; flex-wrap:wrap; align-items:center;}
     .secondary { background: #f0edfc; color: #49259b; }
     .note { background:#f6f5fb; border-radius:.6rem; padding:.9rem; }
+    .price { margin-top:1.6rem; border:1px solid #e6e1f3; padding:1rem; border-radius:1rem; overflow-wrap:anywhere; }
+    .price h2 { font-size:1.1rem; margin:.1rem 0 .4rem; }
+    .price p { font-size:.94rem; margin:.35rem 0 .8rem; }
+    .price dl { display:grid; grid-template-columns:1fr auto; gap:.5rem; font-size:.93rem; }
+    .price dd { margin:0; text-align:right; font-weight:650; font-variant-numeric:tabular-nums; }
+    #priceState { color:#7a3114; background:#fff0df; border-radius:.6rem; padding:.8rem; }
+    #priceState[data-ready=true] { color:#134a36; background:#e2f6ec; }
+    #priceLink {display:inline-block; padding:.7rem 0; font-weight:650;}
+    #syncProduct {margin-top:.5rem;}
     .brand {color:#6448ad; font-weight:700; font-size:.875rem;}
     details { border-top: 1px solid #e6e1f3; padding-top: 1rem; margin-top:1.75rem; }
     summary { cursor:pointer; font-weight:600; }
@@ -40,12 +49,23 @@
       <button id="close" type="button" class="secondary" hidden>Sluit test</button>
     </div>
     <section id="trial" hidden>
+      <div id="margin" class="price" hidden>
+        <h2>Prijs van je privéconcept</h2>
+        <p id="priceName"></p>
+        <dl>
+          <dt>Prijs in Albiz One</dt><dd id="retail"></dd>
+          <dt>Inkoop en verzending</dt><dd id="baseCost"></dd>
+          <dt>Gewenste winst per stuk</dt><dd id="target"></dd>
+        </dl>
+        <p id="priceState" role="status"></p>
+        <a id="priceLink" href="./webshop-bouwen.html#prijzen" target="_blank" rel="noopener">Winst instellen voor dit product ↗</a>
+        <p>Controleer de kosten bij DSers voor de juiste variant en bestemming. Na het opslaan wordt de prijs hier opnieuw gecontroleerd als je terugkomt.</p>
+      </div>
       <h2 style="margin-top:1.5rem">Proefbestelling</h2>
       <p id="trialStatus" role="status"></p>
       <button id="order" type="button" hidden>Maak onbetaalde proefbestelling</button>
       <button id="syncProduct" type="button" class="secondary" hidden>Productgegevens bijwerken in DSers</button>
       <p id="syncResult" role="status"></p>
-      <p class="note"><strong>Controleer je verkoopprijs</strong><br>Vergelijk de inkoop en verzending bij DSers voor jouw bestemming. Kies zelf een winstbedrag. Het concept blijft privé en je proefbestelling behoudt haar oude prijs.<br><a id="priceLink" href="./webshop-bouwen.html#prijzen">Winst instellen voor dit product</a></p>
     </section>
     <h2 style="margin-top:1.5rem">Zo werkt het</h2>
     <ol>
@@ -53,6 +73,7 @@
       <li>Open binnen 15 minuten de <a href="https://www.dsers.com/application/import_list" target="_blank" rel="noopener noreferrer">importlijst in DSers</a>. Kies één product met één variant in euro.</li>
       <li>Kies <b>Push to Store</b> en alleen <b>Albiz One privétest</b>. Bewaar het als concept. Laat publiceren en automatische prijs- en voorraadupdates uit.</li>
       <li>Stuur het product één keer door. Kom hier terug en kies <b>Controleer status</b>.</li>
+      <li>Kies <b>Winst instellen</b>. Vul per artikel je kosten en een positief winstbedrag in. Pas na het opslaan kun je de prijs doorsturen of een proefbestelling maken.</li>
     </ol>
     <section id="connection" hidden>
       <button type="button" id="checkApp" class="secondary">Test verbinding met DSers</button>
@@ -91,15 +112,51 @@
     const order = document.getElementById("order");
     const syncProduct = document.getElementById("syncProduct");
     const syncResult = document.getElementById("syncResult");
+    const margin = document.getElementById("margin");
+    const priceLink = document.getElementById("priceLink");
+    const priceState = document.getElementById("priceState");
+    const priceText = n => Number.isSafeInteger(n) && n >= 0 ?
+      (n/100).toLocaleString("nl-BE",{style:"currency",currency:"EUR"}) : "Nog in te vullen";
+    let activePrice = null;
+    function showPrice(r) {
+      const {priceCents:price,baseCents:cost,targetCents:goal}=r;
+      const ready=r.priceReady === true && Number.isSafeInteger(price) && price>0 &&
+        Number.isSafeInteger(goal) && goal>0 && Number.isSafeInteger(cost) && cost>=0 && price>=cost+goal;
+      activePrice = ready ? price : null;
+      document.getElementById("priceName").textContent=r.title;
+      document.getElementById("retail").textContent=priceText(price);
+      document.getElementById("baseCost").textContent=priceText(cost);
+      document.getElementById("target").textContent=priceText(goal);
+      priceState.dataset.ready=String(ready);
+      const loss = Number.isSafeInteger(price) && Number.isSafeInteger(cost) && cost>price
+        ? "Bij deze prijs verlies je al "+priceText(cost-price)+" per stuk aan inkoop en verzending. " : "";
+      priceState.textContent=ready
+        ? "Deze prijs dekt je winstdoel volgens de ingevulde kosten, vóór inkomstenbelasting. Je product blijft privé."
+        : loss+"Vul de kosten en je winst in voordat je de prijs doorstuurt of een nieuwe proefbestelling maakt.";
+      priceLink.textContent=ready ? "Kosten en winst aanpassen ↗" : "Winst instellen voor dit product ↗";
+      priceLink.href="./webshop-bouwen.html?v=dsers-prijs2#prijzen/"+encodeURIComponent(r.draft);
+      margin.hidden=false;
+      syncProduct.hidden=!ready;
+      if (ready) syncProduct.textContent="Prijs van "+priceText(price)+" bijwerken in DSers";
+    }
+    function pausePricing() {
+      activePrice=null;
+      order.hidden=syncProduct.hidden=margin.hidden=true;
+    }
     syncProduct.addEventListener("click", async () => {
-      if (!draft || busy || ordering || syncProduct.disabled) return;
+      if (!draft || !activePrice || busy || ordering || syncProduct.disabled) return;
+      const requested=activePrice;
       syncProduct.disabled = true;
       syncResult.textContent = "Het verborgen concept wordt bijgewerkt…";
       try {
-        const r = await ownerRequest("sync-product?draft=" + encodeURIComponent(draft),"POST");
-        syncResult.textContent = r.updated ? "DSers heeft de productgegevens bijgewerkt." : "Geen bevestiging van DSers ontvangen.";
-      } catch {
-        syncResult.textContent = "De update is niet bevestigd. Controleer het product in DSers.";
+        const r = await ownerRequest("sync-product?draft=" + encodeURIComponent(draft)+"&price="+requested,"POST");
+        syncResult.textContent = r.updated && r.optionsVerified && r.priceVerified && r.priceCents===requested
+          ? "DSers heeft de variant en de verkoopprijs van "+priceText(requested)+" bevestigd."
+          : "DSers heeft de prijs niet bevestigd. Controleer de variant en de verkoopprijs bij DSers.";
+      } catch (e) {
+        if(e.status===409) pausePricing();
+        syncResult.textContent = e.status===409 ? "De prijs is gewijzigd of nog niet klaar. Kies Controleer status."
+          : "De update is niet bevestigd. Controleer het product in DSers.";
       } finally { syncProduct.disabled = false; }
     });
     let draft = null;
@@ -111,7 +168,7 @@
         method, cache:"no-store", redirect:"error", signal:AbortSignal.timeout(16000),
         headers:{apikey:publicKey,Authorization:"Bearer " + session.access_token},
       });
-      if (!res.ok) throw new Error("Controle mislukt");
+      if (!res.ok) throw Object.assign(new Error("Controle mislukt"),{status:res.status});
       return res.json();
     }
     checkApp.addEventListener("click", async () => {
@@ -127,36 +184,42 @@
       } finally { checkApp.disabled=false; }
     });
     async function testOrder(create) {
-      if (ordering || (create && !draft)) return;
+      if (ordering || (create && (!draft || !activePrice || busy || syncProduct.disabled))) return;
+      const requested=activePrice;
       ordering=true;
       trial.hidden=false;
-      syncProduct.hidden=true;
-      order.hidden=true;
+      pausePricing();
+      syncResult.textContent="";
       trialStatus.textContent="Proefbestelling controleren…";
       try {
-        const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft) : "order",create?"POST":"GET");
+        const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft)+"&price="+requested : "order",create?"POST":"GET");
         draft = r.draft || null;
-        document.getElementById('priceLink').href='./webshop-bouwen.html#prijzen/'+(draft||'');
-        syncProduct.hidden=!draft;
+        if (draft) showPrice(r);
         if (!draft) {
           trialStatus.textContent="Geen verborgen testproduct beschikbaar.";
         } else if (r.created) {
-          trialStatus.textContent="Proefbestelling " + r.orderNo + " is onbetaald en geblokkeerd voor verzending. " +
+          const original = Number.isSafeInteger(r.orderCents) && r.orderCents>0 ? " van "+priceText(r.orderCents) : "";
+          trialStatus.textContent="Proefbestelling " + r.orderNo + original + " blijft onbetaald en geblokkeerd voor verzending. Een nieuwe prijs wijzigt deze bestelling niet. " +
             (r.requested ? "DSers heeft de bestelling opgevraagd op " + time(r.requested) + "." :
             "Open in DSers de Order Settings. Kies bij Synchronize store orders je privétestwinkel en klik op de ronde pijlen. Controleer daarna hier de status.");
         } else {
-          trialStatus.textContent="Test met " + r.title.replace(/[.]+$/,"") + ". De bestelling blijft onbetaald en wordt niet verzonden.";
-          order.hidden=false;
+          trialStatus.textContent=activePrice
+            ? "Test met "+priceText(activePrice)+". De bestelling blijft onbetaald en wordt niet verzonden."
+            : "Er is nog geen proefbestelling voor dit product. Stel eerst je winst in.";
+          order.hidden=!activePrice;
         }
-      } catch {
-        trialStatus.textContent="De proefbestelling kon niet worden gecontroleerd. Kies Controleer status.";
+      } catch (e) {
+        pausePricing();
+        trialStatus.textContent=e.status===409 ? "Controleer je actuele prijs en winst. Kies Controleer status."
+          : "De proefbestelling kon niet worden gecontroleerd. Kies Controleer status.";
       } finally { ordering=false; }
     }
     order.addEventListener("click",()=>testOrder(true));
     let busy = false;
     async function check(method) {
-      if (busy) return;
+      if (busy || ordering || syncProduct.disabled) return;
       busy = true;
+      pausePricing();
       retry.hidden = true;
       start.disabled = refresh.disabled = closeTest.disabled = true;
       progress.textContent = "Even controleren…";
