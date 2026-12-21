@@ -9,7 +9,7 @@ panel.innerHTML='<h2>📦 Mijn online productcatalogus</h2><p class="muted">Prod
 '<form id="abcForm"><label for="abcName">Productnaam</label><input id="abcName" minlength="2" maxlength="160" required>'+
 '<label for="abcDesc">Beschrijving</label><textarea id="abcDesc" maxlength="2000"></textarea>'+
 '<label for="abcKind">Producttype</label><select id="abcKind"><option value="physical">Fysiek product</option><option value="digital">Digitaal product</option></select>'+
-'<label for="abcPrice">Prijs (€)</label><input id="abcPrice" type="number" min=".01" max="100000" step=".01" required>'+
+'<div id="abcPricing"></div><label for="abcPrice">Verkoopprijs (€)</label><input id="abcPrice" type="number" min=".01" max="100000" step=".01" required>'+
 '<label for="abcStock">Voorraad (leeg = niet bijgehouden)</label><input id="abcStock" type="number" min="0" max="1000000" step="1">'+
 '<label for="abcFile">Pad van privé digitaal bestand (optioneel)</label><select id="abcFile"><option value="">Geen bestand gekoppeld</option></select>'+
 '<label><input id="abcListed" type="checkbox"> Klaarzetten als zichtbaar product zodra de verkoopfunctie officieel beschikbaar is</label>'+
@@ -27,10 +27,15 @@ async function account(){
  return {client,user:data.user};
 }
 const eur=c=>(c/100).toLocaleString('nl-BE',{style:'currency',currency:'EUR'});
-let editingId=null;
+const pricing=window.AlbizPricing;
+const margin=pricing?.mount($('abcPricing'),$('abcPrice'),'abc');
+function typeChanged(){margin?.enable($('abcKind').value==='physical')}
+$('abcKind').addEventListener('change',typeChanged);
+let editingId=null, lastUpdate=null;
 function stopEditing(){
- editingId=null;
+ editingId=null;lastUpdate=null;
  $('abcForm').reset();
+ margin?.load();typeChanged();
  $('abcEditNotice').hidden=true;
  $('abcEditNotice').textContent='';
  $('abcCancelEdit').hidden=true;
@@ -41,11 +46,12 @@ $('abcCancelEdit').addEventListener('click',()=>{
  $('abcStatus').textContent='Bewerken geannuleerd. Je bestaande product is niet veranderd.';
 });
 function editProduct(product, userId){
- editingId=product.id;
+ editingId=product.id;lastUpdate=product.updated_at;
  const form=$('abcForm');
  $('abcName').value=product.name;
  $('abcDesc').value=product.description||'';
  $('abcKind').value=product.kind;
+ margin?.load(product.pricing,product.price_cents);typeChanged();
  $('abcPrice').value=(product.price_cents/100).toFixed(2);
  $('abcStock').value=product.stock===null?'':String(product.stock);
  // Keep existing private file reference visible, even if it is no longer in the first page of the file list.
@@ -68,7 +74,7 @@ async function refresh(){
  try{
  const {client,user}=await account();
  const [products,files]=await Promise.all([
-  client.from('allbiz_catalog_products').select('id,name,description,kind,price_cents,stock,digital_file_path,is_listed,created_at').eq('seller_id',user.id).order('created_at',{ascending:false}).limit(100),
+  client.from('allbiz_catalog_products').select('id,name,description,kind,price_cents,stock,digital_file_path,is_listed,pricing,updated_at,created_at').eq('seller_id',user.id).order('created_at',{ascending:false}).limit(100),
   client.storage.from('allbiz-digital-products').list(user.id,{limit:100})
  ]);
  if(products.error)throw products.error;
@@ -80,6 +86,7 @@ async function refresh(){
   const item=document.createElement('article');item.style.cssText='padding:12px;margin:10px 0;border:1px solid #ddd3f1;border-radius:10px';
   const title=document.createElement('strong');title.textContent=p.name+' · '+eur(p.price_cents);
   const desc=document.createElement('p');desc.textContent=(p.kind==='digital'?'📥 Digitaal':'📦 Fysiek')+' · '+(p.is_listed?'Voorbereid als zichtbaar':'Privé concept')+(p.kind==='digital'?(p.digital_file_path?' · Bestand gekoppeld':' · ⚠️ Bestand ontbreekt'):'');
+  if(p.kind==='physical'&&pricing)desc.textContent+=pricing.meets(p.price_cents,p.pricing)?' · Geraamde winst '+eur(pricing.breakdown(p.pricing,p.price_cents).profit):' · Stel je winst in voordat je publiceert';
   const edit=document.createElement('button');edit.className='secondary';edit.type='button';edit.textContent='✏️ Bewerken';edit.addEventListener('click',()=>editProduct(p,user.id));
   const remove=document.createElement('button');remove.className='secondary';remove.type='button';remove.textContent='Verwijderen';
   remove.addEventListener('click',async()=>{
@@ -105,12 +112,14 @@ $('abcForm').addEventListener('submit',async e=>{
   const filePath=kind==='digital' ? $('abcFile').value : '';
   if(filePath&&!filePath.startsWith(user.id+'/'))throw Error('Ongeldig digitaal bestand.');
   if(kind==='digital'&&$('abcListed').checked&&!filePath)throw Error('Koppel eerst een geüpload digitaal bestand voordat je dit product zichtbaar maakt.');
-  const row={seller_id:user.id,name:$('abcName').value.trim(),description:$('abcDesc').value.trim(),kind,price_cents:cents,stock,digital_file_path:filePath,is_listed:$('abcListed').checked,updated_at:new Date().toISOString()};
+  if(kind==='physical'&&!margin)throw Error('Herlaad de pagina om de winst te berekenen.');
+  const costs=kind==='physical'?margin.inputs($('abcListed').checked):null;
+  const row={pricing:costs,seller_id:user.id,name:$('abcName').value.trim(),description:$('abcDesc').value.trim(),kind,price_cents:cents,stock,digital_file_path:filePath,is_listed:$('abcListed').checked,updated_at:new Date().toISOString()};
   if(row.name.length<2)throw Error('Vul een productnaam in.');
   if(editingId){
-   const {data,error}=await client.from('allbiz_catalog_products').update(row).eq('id',editingId).eq('seller_id',user.id).select('id');
+   const {data,error}=await client.from('allbiz_catalog_products').update(row).eq('id',editingId).eq('seller_id',user.id).eq('updated_at',lastUpdate).select('id');
    if(error)throw error;
-   if(!Array.isArray(data)||data.length!==1)throw Error('Het bestaande product is niet gevonden of kon niet bijgewerkt worden.');
+   if(!Array.isArray(data)||data.length!==1)throw Error('Product niet bijgewerkt. Haal de catalogus opnieuw op om de laatste prijs te controleren.');
    stopEditing();
    await refresh();
    $('abcStatus').textContent='✅ Productwijzigingen opgeslagen. Bestaande bestellingen blijven ongewijzigd.';

@@ -45,6 +45,7 @@
       <button id="order" type="button" hidden>Maak onbetaalde proefbestelling</button>
       <button id="syncProduct" type="button" class="secondary" hidden>Productgegevens bijwerken in DSers</button>
       <p id="syncResult" role="status"></p>
+      <p class="note"><strong>Controleer je verkoopprijs</strong><br>Vergelijk de inkoop en verzending bij DSers voor jouw bestemming. Kies zelf een winstbedrag. Het concept blijft privé en je proefbestelling behoudt haar oude prijs.<br><a id="priceLink" href="./webshop-bouwen.html#prijzen">Winst instellen voor dit product</a></p>
     </section>
     <h2 style="margin-top:1.5rem">Zo werkt het</h2>
     <ol>
@@ -135,6 +136,7 @@
       try {
         const r = await ownerRequest(create ? "order?draft=" + encodeURIComponent(draft) : "order",create?"POST":"GET");
         draft = r.draft || null;
+        document.getElementById('priceLink').href='./webshop-bouwen.html#prijzen/'+(draft||'');
         syncProduct.hidden=!draft;
         if (!draft) {
           trialStatus.textContent="Geen verborgen testproduct beschikbaar.";
