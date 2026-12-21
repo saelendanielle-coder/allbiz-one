@@ -123,6 +123,13 @@
       for(const field of Object.values(controls)) field.disabled=!active;
       if(active) render(false); else price.min='0.01';
     }
+    // Apply only an explicit seller selection. Unknown shipping always stays empty.
+    function setSupplierCosts(buy,ship) {
+      if (!valid('buy',buy) || (ship!==null && !valid('ship',ship))) return;
+      controls.buy.value=decimal(buy);
+      controls.ship.value=decimal(ship);
+      render(true);
+    }
     price.addEventListener('input',()=>{
       if(!container.hidden) {
         const n=parse(price.value);
@@ -131,7 +138,7 @@
       }
     });
     render(false);
-    return {load,inputs,enable,read,valid:()=>meets(parse(price.value),read())};
+    return {load,inputs,enable,read,setSupplierCosts,valid:()=>meets(parse(price.value),read())};
   }
   const api=Object.freeze({parse,decimal,eur,breakdown,meets,quote,mount});
   if (typeof module!=='undefined' && module.exports) module.exports=api;

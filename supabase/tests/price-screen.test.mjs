@@ -82,6 +82,80 @@ test('higher price survives cheaper shipping, increased costs restore the floor'
   fill('ship','1,86');
   assert.equal(el['price-sale'].value,'19.99');
 });
+const observed={variant_label:'300pcs',country_code:'BE',shipping_method:'Premium',captured_at:'2026-12-21T11:00:00Z',buy_cents:350,ship_cents:186};
+test('a Belgian supplier observation is a comparison, never a second shipping charge',async()=>{
+  const {el,fill,state}=await catalog('#prijzen/low',[{...rows.low,supplier:observed}]);
+  assert.match(el['supplier-title'].textContent,/300pcs · België/);
+  assert.match(el['supplier-detail'].textContent,/Premium/);
+  assert.match(el['supplier-reference'].textContent,/3,50.*1,86.*5,36/);
+  for(const key of ['extra','vat','fee'])fill(key,'0');
+  fill('target','5');
+  el['supplier-total'].enter('5,36');
+  assert.equal(el['price-sale'].value,'10.36');
+  assert.equal(el['price-save'].disabled,false);
+  el['supplier-total'].enter('6,00');
+  assert.equal(el['price-save'].disabled,true);
+  assert.match(el['supplier-check'].textContent,/0,64 hoger.*11,00/);
+  await el['price-save'].onclick();
+  assert.equal(state.writes.length,0);
+  el['supplier-split'].onclick();
+  assert.equal(el['price-sale'].value,'11.00');
+  assert.equal(el['price-save'].disabled,false);
+  await el['price-save'].onclick();
+  assert.equal(state.writes[0].pricing.ship,250);
+  assert.equal(state.writes[0].pricing.buy,350);
+  assert.equal(state.writes[0].pricing.target,500);
+  assert.equal(state.writes[0].price_cents,1100);
+  assert.equal(state.writes[0].supplier,undefined);
+});
+test('lower cost needs a fresh matching total and cannot create negative shipping',async()=>{
+  const {el,fill}=await catalog('#prijzen/low',[{...rows.low,supplier:[observed]}]);
+  for(const key of ['extra','vat','fee','ship'])fill(key,'0');
+  fill('target','5');
+  assert.equal(el['price-save'].disabled,true);
+  assert.equal(el['supplier-total'].required,true);
+  for(const v of ['0','5,321','-1','1e2','3,49']){
+    el['supplier-total'].enter(v);
+    assert.equal(el['supplier-split'].hidden,true);
+    assert.equal(el['price-save'].disabled,true);
+  }
+  el['supplier-total'].enter('3,50');
+  assert.equal(el['price-save'].disabled,false);
+  el['supplier-total'].enter('');
+  assert.equal(el['price-save'].disabled,true);
+  el['supplier-use'].onclick();
+  assert.equal(el['price-sale'].value,'10.36');
+  assert.equal(el['price-save'].disabled,false);
+});
+test('raw cost can be reviewed but never silently chooses shipping, price or profit',async()=>{
+  for(const raw_cost of ['350','3.50']){
+    const {el,fill}=await catalog('#prijzen/low',[{...rows.low,pricing:null,supplier:{raw_cost,variant_label:'Blue'}}]);
+    assert.equal(el['price-sale'].value,'3.42');
+    assert.match(el['supplier-use'].textContent,/3,50/);
+    el['supplier-use'].onclick();
+    assert.equal(el['supplier-total'].required,true);
+    for (const key of ['extra','vat','fee'])fill(key,'0');
+    fill('target','5');
+    assert.equal(el['price-save'].disabled,true);
+    el['supplier-total'].enter('5,36');
+    el['supplier-split'].onclick();
+    assert.equal(el['price-sale'].value,'10.36');
+    assert.equal(el['price-save'].disabled,false);
+    el['supplier-total'].enter('');
+    assert.equal(el['price-save'].disabled,true);
+  }
+});
+test('no valid cost means no price suggestion and switching products clears the supplier check',async()=>{
+  const {el}=await catalog('#prijzen/low',[{...rows.low,supplier:{raw_cost:null}},rows.high]);
+  assert.equal(el['supplier-use'].hidden,true);
+  assert.match(el['supplier-reference'].textContent,/geen bruikbare/);
+  el['supplier-total'].enter('12');
+  el['price-product'].value='high';
+  el['price-product'].onchange();
+  assert.equal(el['supplier-total'].value,'');
+  assert.equal(el['supplier-card'].hidden,true);
+  assert.equal(el['price-save'].disabled,false);
+});
 async function dsers(row) {
   const page=source('dsers-privetest.html');
   const js=page.split('<script type="module">')[1].split('</script>')[0].replace(/^\s*import .+?;/,'');

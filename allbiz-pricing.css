@@ -24,4 +24,12 @@
 .ab-note[hidden] { display:none!important }
 .ab-note[data-mode=warn] { color:#7a3114; background:#fff0df }
 .ab-note[data-mode=ok] { color:#134a36; background:#e2f6ec }
+.ab-supplier,.ab-check { border-radius:12px; padding:14px; margin:12px 0; border:1px solid #dcd5ee; overflow-wrap:anywhere; font-size:14px; font-variant-numeric:tabular-nums }
+.ab-supplier { background:#f0f8f6; border-color:#c3dfda; color:#18443d }
+.ab-supplier strong { display:block; font-size:15px }
+.ab-supplier p,.ab-check p { margin:6px 0; line-height:1.55 }
+.ab-supplier p#supplier-detail { font-size:13px }
+.ab-check label { margin-top:0 }
+.ab-supplier[hidden],.ab-supplier button[hidden],.ab-check button[hidden] { display:none!important }
+.ab-supplier button,.ab-check button { white-space:normal; line-height:1.4; max-width:100% }
 @media (max-width:380px) { .ab-price { padding:12px } .ab-price .ab-inputs { grid-template-columns:1fr } }
