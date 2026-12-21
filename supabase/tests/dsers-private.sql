@@ -33,17 +33,38 @@ begin
   rec := public.allbiz_dsers_private_items(sel,sel,owner_id,saved);
   if rec->>'state' is distinct from 'unavailable' then raise exception 'unconfirmed'; end if;
   update public.allbiz_dsers_private_imports set confirmed_at=now(),
-    channel_item=jsonb_build_object('productId',saved,'title',testname,'status','Draft','currency','EUR')
+    channel_item=jsonb_build_object('productId',saved,'title',testname,'status','Draft','currency','EUR',
+      'variants',jsonb_build_array(jsonb_build_object('variantId',saved,'price','450')))
     where draft_id=saved;
   rec := public.allbiz_dsers_private_items(sel,'other',owner_id,saved);
   if rec->>'state' is distinct from 'unbound' then raise exception 'unbound order'; end if;
   rec := public.allbiz_dsers_private_items(sel,sel,gen_random_uuid(),saved);
   if rec->>'state' is distinct from 'unavailable' then raise exception 'owner mismatch'; end if;
-  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,saved);
+  if public.allbiz_dsers_private_items(sel,sel,owner_id,saved)->>'state' is distinct from 'pricing_required'
+    then raise exception 'order without costs'; end if;
+  update public.allbiz_catalog_products set pricing='{"buy":350,"ship":186}' where id=saved;
+  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,null);
+  if rec#>>'{items,0,priceReady}' is distinct from 'false' or rec#>>'{items,0,baseCents}' is distinct from '536'
+    or rec#>>'{items,0,priceCents}' is distinct from '450' then raise exception 'bad cost status'; end if;
+  if public.allbiz_dsers_private_order_at_price(sel,owner_id,saved,450)->>'state' is distinct from 'pricing_required'
+    then raise exception 'order without target'; end if;
+  if exists(select from public.allbiz_dsers_private_orders where draft_id=saved) then raise exception 'premature order'; end if;
+  update public.allbiz_catalog_products set pricing='{"buy":350,"ship":186,"extra":0,"vat":0,"fee":0,"target":500}',price_cents=1036 where id=saved;
+  if public.allbiz_dsers_private_order_at_price(sel,owner_id,saved,450)->>'state' is distinct from 'price_changed'
+    then raise exception 'stale old quote'; end if;
+  if exists(select from public.allbiz_dsers_private_orders where draft_id=saved) then raise exception 'stale insertion'; end if;
+  rec := public.allbiz_dsers_private_order_at_price(sel,owner_id,saved,1036);
+  if rec#>>'{items,0,orderPrice}' is distinct from '1036' or rec#>>'{items,0,priceReady}' is distinct from 'true'
+    or rec#>>'{items,0,targetCents}' is distinct from '500' or rec#>>'{items,0,item,variants,0,price}' is distinct from '1036'
+    then raise exception 'wrong price'; end if;
   test_id := (rec#>>'{items,0,orderId}')::uuid;
   if test_id is null then raise exception 'missing order'; end if;
   rec := public.allbiz_dsers_private_items(sel,'123456',owner_id,saved);
   if (rec#>>'{items,0,orderId}')::uuid is distinct from test_id then raise exception 'duplicate'; end if;
+  update public.allbiz_catalog_products set price_cents=1220 where id=saved;
+  rec := public.allbiz_dsers_private_items(sel,sel,owner_id,null);
+  if rec#>>'{items,0,orderPrice}' is distinct from '1036' or rec#>>'{items,0,item,variants,0,price}' is distinct from '1220'
+    or (rec#>'{items,0,item}') ?| array['priceReady','pricing','baseCents','targetCents'] then raise exception 'order change or cost leak'; end if;
   update public.allbiz_dsers_private_orders set first_requested_at=now() where order_id=test_id;
   rec := public.allbiz_dsers_private_items(sel,sel,owner_id,null);
   if jsonb_array_length(rec->'items') <> 1 or rec#>>'{items,0,requested}' is null then raise exception 'order not served'; end if;

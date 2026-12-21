@@ -190,6 +190,7 @@ test("owner window uses verified owner and server seller for every action", asyn
 
 const sampleId = crypto.randomUUID();
 const row = {item:{productId:draft, title:"paper clips", status:"Draft", currency:"EUR", variants:[{price:"450",variantId:draft}]},
+  priceReady:true, priceCents:450, baseCents:300, targetCents:150, orderPrice:"450",
   created:"2026-12-19T13:00:00Z",orderId:sampleId,requested:null};
 const signedRead = (route,query="sellerId=private-test",client="123")=>handle(
   new Request(base+route+"?"+query+"&sign="+sign(query),{headers:{"X-Open-App-Id":client}}));
@@ -204,6 +205,15 @@ function fakePrivate(rows=[row]) {
     }
     assert.equal(u.origin,env.SUPABASE_URL);
     if(u.pathname==="/auth/v1/user") return Response.json({id:env.DSERS_PRIVATE_CATALOG_OWNER});
+    if(u.pathname==="/rest/v1/rpc/allbiz_dsers_private_order_at_price") {
+      const o=JSON.parse(options.body);
+      assert.equal(o.p_owner,env.DSERS_PRIVATE_CATALOG_OWNER);
+      assert.equal(o.p_seller,env.DSERS_PRIVATE_STORE_ID);
+      const candidate=rows.find(r=>r.item.productId===o.p_create);
+      if(candidate?.priceCents!==o.p_expected) return Response.json({state:"price_changed"});
+      if(candidate?.priceReady!==true) return Response.json({state:"pricing_required"});
+      return Response.json({state:"ok",items:rows});
+    }
     if(u.pathname==="/rest/v1/rpc/allbiz_dsers_private_items") {
       const o=JSON.parse(options.body);
       if(o.p_incoming!=="private-test") return Response.json({state:"unbound"});
@@ -263,9 +273,11 @@ test("only owner can create a test against an explicit private draft",async()=>{
   fakePrivate();
   assert.equal((await ownerCall("private-order?draft="+draft,false)).status,401);
   assert.equal((await ownerCall("private-order")).status,400);
-  const r=await ownerCall("private-order?draft="+draft);
+  assert.equal((await ownerCall("private-order?draft="+draft)).status,400);
+  const r=await ownerCall("private-order?draft="+draft+"&price=450");
   assert.equal((await r.json()).draft,draft);
   assert.equal(JSON.parse(calls.at(-1).options.body).p_create,draft);
+  assert.equal(JSON.parse(calls.at(-1).options.body).p_expected,450);
   assert.ok(calls.every(c=>c.url.origin===env.SUPABASE_URL));
 });
 test("owner app check returns a boolean only, never an access token",async()=>{
@@ -345,8 +357,8 @@ test("push-back, single product and product list return identical channel option
   assert.deepEqual(list,[product]);
 });
 test("owner sync uses only the existing draft and verifies both echoed option sets",async()=>{
-  const sync="private-sync-product?draft="+draft;
-  fakePrivate([{item:{...row.item,options:clips().product.options}}]);
+  const sync="private-sync-product?draft="+draft+"&price=450";
+  fakePrivate([{...row,item:{...row.item,options:clips().product.options}}]);
   const local=globalThis.fetch;
   let sent;
   let mode="ok";
@@ -357,21 +369,66 @@ test("owner sync uses only the existing draft and verifies both echoed option se
     assert.equal(body.sellerId,env.DSERS_PRIVATE_STORE_ID);
     sent=body.product;
     if (mode==="incomplete") return Response.json({data:{...sent,options:[]}});
+    if (mode==="bad-price") sent.variants[0].price="342";
+    if (mode==="foreign") sent.variants[0].currency="USD";
+    if (mode==="missing-price") delete sent.variants[0].price;
     if (mode==="no-echo") return new Response(null,{status:200});
     return Response.json({data:sent});
   };
   assert.equal((await ownerCall(sync,false)).status,401);
-  assert.equal((await ownerCall("private-sync-product?draft="+crypto.randomUUID())).status,409);
+  assert.equal((await ownerCall("private-sync-product?draft="+crypto.randomUUID()+"&price=450")).status,409);
   assert.equal(sent,undefined);
-  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:true});
+  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:true,priceVerified:true,priceCents:450});
   paired(sent,"Color","300pcs");
   assert.equal(sent.productId,draft);
   assert.equal(sent.variants[0].variantId,draft);
+  assert.equal(sent.variants[0].price,"450");
+  assert.equal(sent.baseCents,undefined);
+  assert.equal(sent.targetCents,undefined);
   assert.equal(sent.status,"Draft");
-  mode="incomplete";
-  assert.equal((await ownerCall(sync)).status,503);
+  for (mode of ["incomplete","bad-price","foreign"]) assert.equal((await ownerCall(sync)).status,503);
+  mode="missing-price";
+  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:true,priceVerified:false,priceCents:450});
   mode="no-echo";
-  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:false});
+  assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:false,priceVerified:false,priceCents:450});
+});
+
+test("owner sees the real cost warning without leaking the seller's costs or target to DSers",async()=>{
+  fakePrivate([{...row,priceReady:false,priceCents:342,baseCents:536,targetCents:null,orderPrice:"342",
+    item:{...row.item,variants:[{variantId:draft,price:"342"}]}}]);
+  const owner=await handle(new Request(windowUrl.replace("private-import","private-order"),{
+    headers:{Origin:origin,Authorization:"Bearer user"}}));
+  const data=await owner.json();
+  assert.equal(data.priceReady,false);
+  assert.equal(data.orderCents,342);
+  assert.equal(data.baseCents-data.priceCents,194);
+  for(const path of ["products","products/"+draft,"orders"]){
+    const response=await signedRead(path);
+    assert.equal(response.status,200);
+    assert.doesNotMatch(await response.text(),/baseCents|priceCents|priceReady|targetCents|pricing|orderCents/);
+  }
+});
+
+test("missing, stale and incomplete pricing cannot start orders or send a manual update",async()=>{
+  for(const route of ["private-order","private-sync-product"]){
+    const query=route+"?draft="+draft;
+    fakePrivate();
+    for (const extra of ["","&price=0","&price=450&price=451","&price=4.5","&price=-1","&price=10000001"])
+      assert.equal((await ownerCall(query+extra)).status,400);
+    assert.equal((await ownerCall(query+"&price=342")).status,409);
+    fakePrivate([{...row,priceReady:false,targetCents:null}]);
+    assert.equal((await ownerCall(query+"&price=450")).status,409);
+  }
+  assert.ok(calls.every(c=>c.url.origin===env.SUPABASE_URL));
+});
+
+test("sync fails closed for an inconsistent draft even when marked ready",async()=>{
+  for (const choice of [{baseCents:500},{priceCents:451},{targetCents:0},{priceReady:undefined},
+    {item:{...row.item,variants:[{variantId:draft,price:"342"}]}}]){
+    fakePrivate([{...row,...choice}]);
+    assert.equal((await ownerCall("private-sync-product?draft="+draft+"&price=450")).status,409);
+  }
+  assert.ok(calls.every(c=>c.url.origin===env.SUPABASE_URL));
 });
 
 test("recalculation changes the product price but preserves the original trial",async()=>{

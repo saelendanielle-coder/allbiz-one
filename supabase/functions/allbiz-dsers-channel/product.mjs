@@ -92,7 +92,7 @@ export async function syncPrivateProduct(config, item) {
     throw new Error("Update not accepted");
   }
   const raw=(await result.text()).trim();
-  let verified = false;
+  let verified = false, priceVerified = false;
   if (raw) {
     const body=JSON.parse(raw);
     if (!body || body.error || body.errMsg || body.reason || body.success===false ||
@@ -103,9 +103,17 @@ export async function syncPrivateProduct(config, item) {
       console.warn("DSers returned different product options");
       throw new Error("Unconfirmed product options");
     }
+    const echoed = body.data?.variants?.[0];
+    if ((echoed?.price != null && String(echoed.price) !== product.variants[0].price) ||
+        (echoed?.currency != null && echoed.currency !== "EUR") ||
+        (body.data?.currency != null && body.data.currency !== "EUR")) {
+      throw new Error("DSers returned a different price or currency");
+    }
+    priceVerified = verified && echoed?.price != null &&
+      (echoed.currency === "EUR" || body.data?.currency === "EUR");
   }
   console.info("DSers private product update", verified ? "options verified" : "accepted without option echo");
-  return verified;
+  return {optionsVerified:verified, priceVerified};
 }
 
 async function confirmDraft(config, eventId, id, fields, detail) {

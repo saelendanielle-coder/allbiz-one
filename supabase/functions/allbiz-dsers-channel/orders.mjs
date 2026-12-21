@@ -18,22 +18,50 @@ async function rest(config, target, payload, method = "POST") {
   if (method === "POST") return r.json();
 }
 
-export function privateItems(config,incoming,create = null) {
+export function privateItems(config,incoming) {
   return rest(config,"rpc/allbiz_dsers_private_items",{
-    p_seller:config.seller,p_incoming:incoming,p_owner:config.owner,p_create:create,
+    p_seller:config.seller,p_incoming:incoming,p_owner:config.owner,p_create:null,
   });
+}
+
+// Never use a price supplied by the page for a sale. It only identifies a stale tab.
+export function expectedPrice(url) {
+  const prices = url.searchParams.getAll("price");
+  if (prices.length !== 1 || !/^[1-9][0-9]{0,7}$/.test(prices[0])) return null;
+  const n = Number(prices[0]);
+  return n <= 10000000 ? n : null;
+}
+
+export function readyToTest(row) {
+  const variant = row?.item?.variants?.[0];
+  return row?.priceReady === true && Number.isSafeInteger(row.priceCents) &&
+    row.priceCents > 0 && row.priceCents <= 10000000 &&
+    Number.isSafeInteger(row.targetCents) && row.targetCents > 0 &&
+    Number.isSafeInteger(row.baseCents) && row.baseCents >= 0 &&
+    row.priceCents >= row.targetCents + row.baseCents &&
+    row.item?.currency === "EUR" && row.item.status === "Draft" &&
+    row.item.variants?.length === 1 && variant?.variantId === row.item.productId &&
+    (!variant.currency || variant.currency === "EUR") && String(row.priceCents) === variant.price;
 }
 
 export async function ownerOrder(request, config, headers) {
   const create = request.method === "POST";
-  const draft = create ? new URL(request.url).searchParams.get("draft") : null;
-  if (create && !uuid.test(draft)) return new Response(null,{status:400,headers});
-  const result = await privateItems(config,config.seller,draft);
+  const url = new URL(request.url);
+  const draft = create ? url.searchParams.get("draft") : null;
+  const expected = expectedPrice(url);
+  if (create && (!uuid.test(draft) || url.searchParams.getAll("draft").length !== 1 || !expected))
+    return new Response(null,{status:400,headers});
+  const result = create ? await rest(config,"rpc/allbiz_dsers_private_order_at_price",{
+    p_seller:config.seller, p_owner:config.owner, p_create:draft, p_expected:expected,
+  }) : await privateItems(config,config.seller);
   if (result?.state !== "ok") return new Response(null,{status:409,headers});
   const row = create ? result.items.find(r=>r.item.productId===draft) : result.items[0];
-  if (create && !row?.orderId) return new Response(null,{status:409,headers});
+  if (create && (!row?.orderId || !readyToTest(row) || row.priceCents !== expected))
+    return new Response(null,{status:409,headers});
   return Response.json({
     draft:row?.item?.productId, title:row?.item?.title, created:row?.created,
+    priceReady:readyToTest(row), priceCents:row?.priceCents, baseCents:row?.baseCents,
+    targetCents:row?.targetCents, orderCents:row?.orderId ? Number(row.orderPrice) : undefined,
     requested:row?.requested, orderNo:row?.orderId ? orderNumber(row) : undefined,
   },{headers});
 }
