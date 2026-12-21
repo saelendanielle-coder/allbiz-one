@@ -85,6 +85,29 @@ test("accepts the sign-only private push, saves to configured owner and confirms
   assert.equal(b.product.variants[0].stock, 7);
   assert.equal(calls[4].url.searchParams.get("draft_id"), "eq."+draft);
 });
+test("keeps an optional supplier amount private and independent from the selling price",async()=>{
+  for(const cost of ["350","3.50","1.9","341"]){
+    const data=structuredClone(item);
+    Object.assign(data.product.variants[0],{cost,price:"342",compareAtPrice:"1210"});
+    assert.equal((await push(data)).status,200);
+    const payload=JSON.parse(calls.findLast(x=>x.url.pathname.endsWith("/allbiz_dsers_accept_private_product")).options.body);
+    assert.equal(payload.p_detail.supplierCost,cost);
+    assert.equal(payload.p_cents,342);
+    assert.equal(confirmation().product.variants[0].price,"342");
+    assert.doesNotMatch(JSON.stringify(confirmation().product),/supplierCost|"cost"|pricing|target/);
+  }
+});
+test("missing costs never become free shipping or a copy of the sale price",async()=>{
+  for(const cost of [undefined,null,"",false,0,350,"0","0.00","-3","1,5","1.234","3e2","333 USD","123456789",{}]){
+    const data=structuredClone(item);
+    Object.assign(data.product.variants[0],{cost,compareAtPrice:"1210"});
+    assert.equal((await push(data)).status,200);
+    const payload=JSON.parse(calls.findLast(x=>x.url.pathname.endsWith("/allbiz_dsers_accept_private_product")).options.body);
+    assert.equal(Object.hasOwn(payload.p_detail,"supplierCost"),false);
+    assert.equal(Object.hasOwn(payload.p_detail,"ship"),false);
+    assert.equal(payload.p_cents,450);
+  }
+});
 test("rejects missing, invalid, duplicated, status and non-contract query signatures", async () => {
   for (const q of ["", "sign="+"a".repeat(64), "sign="+sign("")+"&sign="+sign(""),
       "sellerId=private-test&sign="+sign("sellerId=private-test"), "timestamp=0&sign="+sign("timestamp=0")]) {

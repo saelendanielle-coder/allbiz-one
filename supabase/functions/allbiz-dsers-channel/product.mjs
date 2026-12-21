@@ -46,6 +46,13 @@ function normalize(product) {
   if (cents < 1 || cents > 10000000) return null;
   const detail = variantDetails(product,v);
   if (!detail || new TextEncoder().encode(JSON.stringify(detail)).length > 49152) return null;
+  // The EUR variant may carry a separate cost. Keep the provider's original
+  // representation for review: neither the unit nor shipping is established
+  // by a price-only notification. Missing or zero is never free shipping.
+  if (typeof v.cost === "string" && /^[0-9]{1,8}(?:[.][0-9]{1,2})?$/.test(v.cost) &&
+      /[1-9]/.test(v.cost) && (!v.currency || v.currency === "EUR")) {
+    detail.supplierCost = v.cost;
+  }
   return { title, description: plain(product.description, 2000), cents,
     stock: v.stock, sku: plain(v.sku, 128), detail };
 }

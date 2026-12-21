@@ -16,9 +16,13 @@ declare
   detail jsonb := '{"options":[{"optionId":"opt-1","name":"Color","values":[{"name":"300pcs","valueId":"val-1"}]}],"links":[{"optionName":"Color","optionId":"opt-1","valueName":"300pcs","valueId":"val-1"}],"title":"300pcs"}';
 begin
   if public.allbiz_dsers_private_window(s,'start')->>'state' is distinct from 'open' then raise exception 'window'; end if;
-  rec:=public.allbiz_dsers_accept_private_product(s,'9898999',eid,repeat('b',64),owner_id,'Rollback clips','',342,7,'test-sku',detail);
+  rec:=public.allbiz_dsers_accept_private_product(s,'9898999',eid,repeat('b',64),owner_id,'Rollback clips','',342,7,'test-sku',detail||'{"supplierCost":"350"}');
   if rec->>'state' is distinct from 'created' then raise exception 'save'; end if;
   saved:=(rec->>'id')::uuid;
+  if not exists(select 1 from public.allbiz_dsers_costs c join public.allbiz_catalog_products p on p.id=c.product_id
+    where c.product_id=saved and c.variant_label='300pcs' and c.raw_cost='350' and c.country_code is null
+      and c.buy_cents is null and c.ship_cents is null and p.pricing is null and p.price_cents=342 and not p.is_listed)
+    then raise exception 'supplier and retail price not separated'; end if;
   rec:=public.allbiz_dsers_claim_confirmation(s,owner_id,saved,null);
   if rec->'detail' is distinct from detail or rec->>'sku' is distinct from 'test-sku' then raise exception 'first confirmation'; end if;
   if public.allbiz_dsers_claim_confirmation(s,owner_id,null,null) is not null then raise exception 'repeat too soon'; end if;
@@ -36,6 +40,8 @@ begin
      rec#>'{items,0,item,variants,0,options}' is distinct from detail->'links' then raise exception 'readback'; end if;
   rec:=public.allbiz_dsers_accept_private_product(s,s,eid,repeat('b',64),owner_id,'Rollback clips','',342,7,'test-sku',detail);
   if rec->>'state' is distinct from 'done' then raise exception 'duplicate'; end if;
+  if (select raw_cost from public.allbiz_dsers_costs where product_id=saved) is distinct from '350'
+     then raise exception 'duplicate changed supplier cost'; end if;
 end $$;
 select count(*) as drafts, bool_and(not p.is_listed) as hidden,
        bool_and(i.pending_detail is null) as pending_cleared, count(o.order_id) as orders
