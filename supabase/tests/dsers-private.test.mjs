@@ -373,3 +373,13 @@ test("owner sync uses only the existing draft and verifies both echoed option se
   mode="no-echo";
   assert.deepEqual(await (await ownerCall(sync)).json(),{updated:true,optionsVerified:false});
 });
+
+test("recalculation changes the product price but preserves the original trial",async()=>{
+  fakePrivate([{...row,orderPrice:"342",item:{...row.item,variants:[{variantId:draft,price:"1036"}]}}]);
+  const result=await (await signedRead("orders")).json();
+  assert.equal(result.data[0].price,"342");
+  assert.equal(result.data[0].lineItems[0].price,"342");
+  const detail=await (await signedRead("products/"+draft)).json();
+  assert.equal(detail.data.variants[0].price,"1036");
+  assert.equal(detail.data.pricing,undefined);
+});

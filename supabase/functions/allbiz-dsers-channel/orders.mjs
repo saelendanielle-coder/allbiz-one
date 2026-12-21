@@ -43,15 +43,17 @@ const seconds = t => String(Math.floor(Date.parse(t)/1000));
 function trial(row) {
   const {item,orderId,created} = row;
   const variant = item.variants[0];
+  // A later catalog price update must never reprice an existing trial order.
+  const unit = row.orderPrice ?? variant.price;
   const stamp = seconds(created);
   return {
     orderId, orderNo:orderNumber(row), createdAt:stamp, updatedAt:stamp,
-    currency:"EUR", price:variant.price,
+    currency:"EUR", price:unit,
     address:{country:"Belgium",countryCode:"BE",contactName:"PRIVATE TEST - DO NOT SHIP"},
     note:"Albiz One private test. Unpaid. Do not purchase or ship.",
     lineItems:[{
       lineItemId:orderId,productId:item.productId,variantId:variant.variantId,
-      title:item.title,variantTitle:variant.title,quantity:1,price:variant.price,fulfilledQuantity:0,
+      title:item.title,variantTitle:variant.title,quantity:1,price:unit,fulfilledQuantity:0,
       fulfillableQuantity:0,refundedQuantity:0,
       status:["ORDER_ITEM_STATUS_UNPAID","ORDER_ITEM_STATUS_ON_HOLD"],
     }],
